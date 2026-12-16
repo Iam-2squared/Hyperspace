@@ -1,0 +1,25 @@
+{
+  "name": "hyperspace",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "dev": "npm run build && node tools/local.mjs",
+    "deploy": "npm run build && node tools/deploy.mjs",
+    "test:browser": "npm run build && node tools/smoke.mjs",
+    "bake": "node tools/bake.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@fontsource/oxanium": "^5.2.8",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "playwright": "1.62.1"
+  }
+}

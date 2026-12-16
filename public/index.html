@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#040811">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>HYPERSPACE — KGS</title>
+<link rel="icon" href="/mark.svg">
+<link rel="preload" href="/oxanium.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body data-view="login">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8q3 4 0 8M19 5q6 7 0 14"/></symbol>
+ <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6"/></symbol>
+ <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+ <symbol id="podium" viewBox="0 0 24 24"><path d="M3 20V10h6m0 10V4h6v16m0-7h6v7H3"/></symbol>
+ <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17M14 5l7 7-7 7"/></symbol>
+ <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-10 16-10 16 0"/></symbol>
+ <symbol id="leave" viewBox="0 0 24 24"><path d="M11 4H4v16h7m-1-8h11m-4-4 4 4-4 4"/></symbol>
+ <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+ <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0Z"/><circle cx="12" cy="12" r="3"/></symbol>
+ <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.55 2.55 0 1 1 4 2c-1 .7-1.5 1.2-1.5 2.5M12 16.5h.01"/></symbol>
+ <symbol id="retry" viewBox="0 0 24 24"><path d="M5 6v6h6M5 12a7.5 7.5 0 1 1 2 6"/></symbol>
+</svg>
+<canvas id="space" aria-hidden="true"></canvas><div id="shade"></div>
+<header id="top">
+  <div class="brand"><img src="/mark.svg" alt="">KGS <i></i><span>ARCADE</span></div>
+  <div class="right">
+    <div id="profile" hidden><svg><use href="#user"/></svg><b id="pilot"></b><button id="logout" aria-label="ログアウト" title="ログアウト"><svg><use href="#leave"/></svg></button></div>
+    <button class="icon" id="sound" aria-label="音をオン" title="サウンド"><svg><use href="#muted"/></svg></button>
+    <button class="icon" id="full" aria-label="全画面表示" title="全画面表示"><svg><use href="#expand"/></svg></button>
+  </div>
+</header>
+<main id="home">
+  <div class="intro">
+    <div class="kicker"><i></i> ASTEROID RUN <span></span></div>
+    <h1><img src="/title.svg" alt="HYPERSPACE"></h1>
+  </div>
+  <form id="login">
+    <h2>KGSアカウントでログイン</h2>
+    <div class="pair">
+      <label>期生<span class="choice"><select name="cohort" id="cohort"><option value="202511">11期</option><option value="202612">12期</option></select></span></label>
+      <label>出席番号<input id="number" type="text" inputmode="numeric" placeholder="01" autocomplete="username" pattern="[0-9]{1,2}" maxlength="2" required></label>
+    </div>
+    <label>本人用PIN<span class="pin"><input id="pin" type="password" autocomplete="current-password" inputmode="numeric" maxlength="4" placeholder="••••" required pattern="[0-9]{4}"><button type="button" id="reveal" aria-label="PINを表示"><svg><use href="#eye"/></svg></button></span></label>
+    <button class="primary" id="submit" type="submit"><span>ログイン</span><svg><use href="#arrow"/></svg></button>
+    <p class="privacy">ランキングにはKGSの表示名が掲載されます。</p>
+  </form>
+  <section id="launch" hidden>
+    <div class="best"><span>自己ベスト</span><b id="best">—</b></div>
+    <button class="primary" id="start"><span>スタート</span><svg><use href="#arrow"/></svg></button>
+    <nav><button id="ranks"><svg><use href="#podium"/></svg>ランキング</button>
+    <button id="helpBtn"><svg><use href="#help"/></svg>遊び方</button></nav>
+  </section>
+  <p id="error" role="alert"></p>
+</main>
+<div id="model"><div class="hair"></div><span>AV–07</span> KESTREL</div>
+<section id="hud" hidden>
+  <div class="zone"><span id="sector">SECTOR 01</span><b id="zone">UMBRA</b></div>
+  <div id="progress">
+    <div id="odometer"><b id="reading">0</b><span id="unit">km</span></div>
+    <div class="track"><i id="fill"></i></div>
+    <div class="next"><span id="next"></span><em>››</em></div>
+  </div>
+  <button class="icon" id="pause" aria-label="一時停止"><svg viewBox="0 0 24 24"><path stroke-width="3.5" d="M8 5v14m8-14v14"/></svg></button>
+  <div id="warning" hidden></div>
+  <div id="message"><b></b><span></span></div>
+  <div id="stick" role="group" aria-label="操縦スティック"><i></i><div id="thumb"></div></div>
+  <div class="coach" id="coach">スティックを動かして岩を避ける</div>
+</section>
+<div id="flash"></div>
+<dialog id="modal" aria-labelledby="dialogTitle">
+  <button id="dismiss" class="icon" aria-label="閉じる"><svg><use href="#close"/></svg></button>
+  <div id="tag" class="kicker"><i></i><span></span></div>
+  <h2 id="dialogTitle"></h2>
+  <article id="guide" hidden>
+    <p>前から飛んでくる岩を避けて、できるだけ遠くまで飛ぼう。<strong>一度でも当たると終了。</strong></p>
+    <h3>操縦</h3>
+    <p>丸いスティックを好きな方向にドラッグ。画面のどこをなぞっても操縦できます。PCでは矢印キーか WASD も使えます。</p>
+    <h3>ワープ</h3>
+    <p>距離の下のゲージが満ちると自動でワープ。新しい宙域へ進むたびに岩の密度と速度が上がります。</p>
+  </article>
+  <section id="score" hidden><div id="result"></div><span id="badge"></span></section>
+  <section id="ranking" hidden>
+    <div class="rankHead"><span>順位</span><span>パイロット</span><span>最長距離</span></div>
+    <div id="rows"></div>
+    <p id="status" role="status"></p><button class="plain" id="refresh" hidden>再送信</button>
+  </section>
+  <div class="choices"><button id="accept" class="primary"></button><button id="exit" class="plain" hidden>タイトルに戻る</button></div>
+</dialog>
+<noscript>このゲームにはJavaScriptが必要です。</noscript>
+<script type="module" src="/game.js"></script>
+</body></html>
