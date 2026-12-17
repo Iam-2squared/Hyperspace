@@ -35,79 +35,137 @@ export function command(x,y) {
   return (Math.round(x*7/mag)+7) | ((Math.round(y*7/mag)+7)<<4)
 }
 export const ZERO = command(0,0)
-export function createFlight(seed) {
-  return {seed:seed>>>0, tick:0, sector:0, time:0, next:26+(seed>>>0)%29, wave:0,
-    x:0,y:0,vx:0,vy:0, rocks:[], dead:false}
+
+// Motion is measured in scene units. Warp distances are astronomical and are
+// scored separately. Derive elapsed cruise time from sector and local tick so
+// a single checkpoint can be replayed without simulating all earlier sectors.
+export function cruiseTime(s,tick) {
+  const start=s<5?s*(19+s):120+(s-5)*30
+  return start+clamp(tick,0,duration(s))/HZ
 }
+const RAMP=105, GAIN=2.4, BASE=3.4
+export function speedAt(s,tick) {
+  const t=cruiseTime(s,tick)
+  return 1+GAIN*(1-(RAMP/(RAMP+t))**2)
+}
+// Exact integral of speedAt. All objects, including distant dust, move by
+// the same amount regardless of display frame rate. Approach speed is capped
+// asymptotically so high-sector pilots still have time to manoeuvre.
+export function travelAt(s,tick) {
+  const t=cruiseTime(s,tick)
+  return t+GAIN*t*t/(RAMP+t)
+}
+export function zAt(a,time) {
+  return BASE*(travelAt(a.sector,time)-a.mark)
+}
+export function spinAt(a,time) {
+  return (a.angle||0)+(time-a.at)*(a.spin||0)/HZ
+}
+export function createFlight(seed,sector=0) {
+  return {seed:seed>>>0, tick:0, sector,time:0, next:sector?13:14+(seed>>>0)%14, wave:0,
+    x:0,y:0,vx:0,vy:0,obstacles:[],dead:false}
+}
+
 function wave(f) {
-  const difficulty = Math.min(8,f.sector)
-  const eta = 93 - 4*difficulty
-  const end = duration(f.sector)
-  const hit = f.time+eta
-  if(hit > end-12) {f.next = end+1; return}
-  const rng = random(f.seed ^ Math.imul(f.sector+1,0x211f7dd) ^ Math.imul(f.wave+1,0x493d9af))
-  const add = (x,y,r,arrive) => f.rocks.push({x,y,r,at:arrive,key:(rng()*4294967296)>>>0})
-  // Target the current location, not the future one. Keep large gaps and
-  // stagger arrival so a wave can always be dodged in several directions.
-  const r = .19 + rng()*.115
-  const tx = f.x + (rng()-.5)*.16, ty = f.y + (rng()-.5)*.16
-  add(tx,ty,r,hit)
-  const n = 2 + Math.min(4,Math.floor((difficulty+f.time/end)*.85))
-  for(let i=0; i<n; i++) {
-    const x = (rng()-.5)*2.75, y = (rng()-.5)*2.48
-    const rr = .12 + rng()*.21, at = Math.min(end-8,hit + Math.round((rng()-.45)*25))
-    if (f.rocks.some(a=>Math.abs(a.at-at)<23 && (a.x-x)**2+(a.y-y)**2 < (a.r+rr+.32)**2)) continue
-    add(x,y,rr,at)
+  const s=f.sector, speed=speedAt(s,f.time)
+  const eta=Math.max(38,Math.round(103/speed))
+  const end=duration(s),hit=f.time+eta
+  if(hit>end-10){f.next=end+1;return}
+  const rng=random(f.seed ^ Math.imul(s+1,0x211f7dd) ^ Math.imul(f.wave+1,0x493d9af))
+  function add(x,y,size,at,kind){
+    const r=size*(kind==='satellite'?1.36:kind==='hull'?1.16:1)
+    if(f.obstacles.some(a=>Math.abs(a.at-at)<16 && (a.x-x)**2+(a.y-y)**2<(a.r+r+.27)**2))return false
+    f.obstacles.push({x,y,r,at,born:f.time,sector:s,kind,mark:travelAt(s,at),
+      key:(rng()*4294967296)>>>0,angle:(rng()-.5)*Math.PI,
+      spin:(rng()<.5?-1:1)*(.42+rng()*.93)})
+    return true
   }
-  f.next += Math.round(55 - difficulty*3.5 - (f.time/end)*8 + rng()*8)
+  // The first formation always shows both an asteroid and a damaged satellite.
+  // Each subsequent group has a moving gap and one object on the former course.
+  const n=f.wave, kinds=['rock','satellite','rock','cargo','rock','hull']
+  const main=kinds[n%kinds.length]
+  const x=f.x+(rng()-.5)*.16,y=f.y+(rng()-.5)*.16
+  add(x,y,.216+rng()*.084,hit,main)
+  if(n===0){
+    add(x>.06?-.97:.97,.37,.266,hit-7,'satellite')
+    add(x>.06?.96:-.96,-.49,.242,hit+4,'rock')
+  }else{
+    const count=2+Math.min(3,Math.floor(s*.58))
+    for(let i=0;i<count;i++) {
+      const at=Math.min(end-7,hit+Math.round((rng()-.5)*17))
+      add((rng()-.5)*2.68,(rng()-.5)*2.4,.155+rng()*.135,at,kinds[(n+i+2)%kinds.length])
+    }
+  }
+  f.next+=Math.max(21,Math.round((58+rng()*8)/speed**.9))
   f.wave++
 }
-export function zAt(rock, time) {
-  const t=(rock.at-time)/HZ
-  return -t*(2.65+Math.max(0,t)*1.15)
+
+// Rotating collision shapes in local coordinates. The solar wings of a dead
+// satellite and the separated ends of a hull only hit where material exists.
+const shapes={
+  rock:[[0,0,.94]],
+  satellite:[[0,0,.39],[-.5,0,.20],[.5,0,.20],[-.8,0,.21],[.8,0,.21]],
+  cargo:[[0,0,.70],[-.45,0,.47],[.45,0,.47]],
+  hull:[[0,0,.53],[-.46,.1,.4],[.48,-.1,.45]]
 }
-// A narrow fuselage plus the swept wing. A slight inset matches the
-// irregular edges of the polyhedra and avoids bounding-box corner hits.
-export function contact(rock,x,y,z=0) {
-  const dx=Math.abs(rock.x-x), dy=rock.y-y, r=rock.r*.94
-  if(dx>r+.17 || Math.abs(dy)>r+.08) return false
-  return dx*dx+dy*dy+z*z <= (r+.063)**2 ||
-    Math.max(0,dx-.143)**2 + dy*dy + (z-.044)**2 <= (r+.022)**2
+export function contact(a,x,y,z=0,turn=a.angle||0) {
+  if(Math.abs(z)>a.r+.12||Math.abs(a.x-x)>a.r+.185||Math.abs(a.y-y)>a.r+.1)return false
+  const c=Math.cos(turn),s=Math.sin(turn)
+  for(const [u,v,radius] of shapes[a.kind||'rock']){
+    const dx=Math.abs(a.x-x+a.r*(u*c-v*s)),dy=a.y-y+a.r*(u*s+v*c),r=a.r*radius
+    if(dx*dx+dy*dy+z*z <= (r+.063)**2 ||
+       Math.max(0,dx-.143)**2+dy*dy+(z-.044)**2 <= (r+.022)**2)return true
+  }
+  return false
+}
+export function crosses(a,time,x0,y0,x1,y1) {
+  const to=zAt(a,time)
+  if(to < -a.r-.1)return false
+  const from=zAt(a,time-1)
+  if(from>a.r+.12)return false
+  // Do not let a narrow panel jump completely over the ship at high speed.
+  const steps=Math.max(1,Math.ceil((to-from+Math.abs(x1-x0)+Math.abs(y1-y0))/.042))
+  for(let i=0;i<=steps;i++){
+    const t=i/steps
+    if(contact(a,x0+(x1-x0)*t,y0+(y1-y0)*t,from+(to-from)*t,spinAt(a,time-1+t)))return true
+  }
+  return false
 }
 export function step(f,key) {
-  if(f.dead) return
-  f.tick++
-  f.time++
-  const t = duration(f.sector)
-  if (f.time >= t+WARP) {
-    f.sector++; f.x=f.y=0; f.time=0; f.next=20; f.wave=0
-  }
-  if(f.time>=t) {
-    f.rocks.length=0
-    f.x *= .93; f.y *= .93; f.vx=f.vy=0
+  if(f.dead)return
+  f.tick++;f.time++
+  const t=duration(f.sector)
+  if(f.time>=t+WARP){
+    f.sector++;f.time=0;f.next=13;f.wave=0;f.x=f.y=f.vx=f.vy=0
     return
   }
+  if(f.time>=t){
+    f.obstacles.length=0
+    f.x*=.93;f.y*=.93;f.vx=f.vy=0
+    return
+  }
+  const oldX=f.x,oldY=f.y
   const x=(key&15)-7,y=(key>>4)-7
-  const speed = 1.74 / (Math.max(7,Math.sqrt(x*x+y*y))*HZ)
-  f.vx += (x*speed-f.vx)*.41
-  f.vy += (y*speed-f.vy)*.41
-  f.x = clamp(f.x+f.vx,-1,1)
-  f.y = clamp(f.y+f.vy,-.93,.93)
-  if(f.time===f.next) wave(f)
-  for(let i=f.rocks.length-1;i>=0;i--){
-    const a=f.rocks[i]
-    if (a.at-f.time < -38) f.rocks.splice(i,1)
-    else if (Math.abs(a.at-f.time) < 6 && contact(a,f.x,f.y,zAt(a,f.time))) {
+  const speed=1.74/(Math.max(7,Math.sqrt(x*x+y*y))*HZ)
+  f.vx+=(x*speed-f.vx)*.41
+  f.vy+=(y*speed-f.vy)*.41
+  f.x=clamp(f.x+f.vx,-1,1)
+  f.y=clamp(f.y+f.vy,-.93,.93)
+  if(f.time===f.next)wave(f)
+  for(let i=f.obstacles.length-1;i>=0;i--){
+    const a=f.obstacles[i]
+    if(zAt(a,f.time)>4.2)f.obstacles.splice(i,1)
+    else if(Math.abs(a.at-f.time)<8 && crosses(a,f.time,oldX,oldY,f.x,f.y)){
       f.dead=true
       break
     }
   }
 }
 export function replay(seed,commands,sector=0,pass=false) {
-  const f=createFlight(seed); f.sector=sector; if(sector) f.next=20
-  for (const c of commands) {
-    if(f.dead || f.sector!==sector || (c&15)>14 || c>239 || c<0 || !Number.isInteger(c)) return null
+  const f=createFlight(seed,sector)
+  for(const c of commands){
+    if(f.dead||f.sector!==sector||(c&15)>14||c>239||c<0||!Number.isInteger(c))return null
     step(f,c)
   }
-  return (pass ? f.sector===sector+1 : f.dead) ? f : null
+  return (pass?f.sector===sector+1:f.dead)?f:null
 }

@@ -1,7 +1,9 @@
 import * as T from 'three'
 import { makeGlow, flare, shipModel } from './ship.js'
 import { makeSky, systems, systemIndex } from './sky.js'
-import { random, clamp, zAt, contact, duration, WARP, HZ } from './flight.js'
+import { random, clamp, zAt, contact, spinAt, HZ } from './flight.js'
+import { perspective, warningFor } from './camera.js'
+import { salvageMeshes, orientation } from './salvage.js'
 
 export function asteroid(seed,detail) {
   const rng=random(seed),g=new T.IcosahedronGeometry(1,detail)
@@ -57,16 +59,16 @@ function streaks() {
   geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   const mesh=new T.LineSegments(geo,new T.LineBasicMaterial({vertexColors:true,blending:T.AdditiveBlending,transparent:true,depthWrite:false}))
   mesh.frustumCulled=false
-  return {mesh, update(time,warp,phase) {
-    const n=200+Math.floor(warp*(count-200))
+  return {mesh, update(time,warp,phase,speed,pilot) {
+    const n=Math.min(count,Math.round((pilot?260:205)+100*(speed-1)+warp*930))
     for(let i=0;i<n;i++){
       const [x,y,p,a]=spec[i]
       const z=((p+time*(5.4+3*a)+phase*144)%36)-32.7
-      pos.setZ(i*2,z);pos.setZ(i*2+1,z-(.045+a*.36+warp*(6+8*a)))
+      pos.setZ(i*2,z);pos.setZ(i*2+1,z-((.066+a*.40)*speed+warp*(6+8*a)))
     }
     pos.needsUpdate=true
     geo.setDrawRange(0,n*2)
-    mesh.material.opacity=.53+warp*.44
+    mesh.material.opacity=Math.min(1,.58+(speed-1)*.12+warp*.42)
   }}
 }
 
@@ -84,6 +86,8 @@ export function createScene(canvas) {
   const hemi=new T.HemisphereLight(0xbed5ff,0x57607a,.52)
   scene.add(hemi)
   const mats=new T.MeshStandardMaterial({color:0x9b9491,flatShading:true,vertexColors:true,roughness:.93,bumpMap:stoneMap(),bumpScale:.0017})
+  const metal=new T.MeshPhongMaterial({vertexColors:true,specular:0x405075,shininess:25,flatShading:true})
+  const salvage=salvageMeshes()
   const geos=Array.from({length:5},(_,i)=>asteroid(410+i*7,5))
   const farMat=new T.MeshLambertMaterial({color:0x5e6066,flatShading:true,vertexColors:true})
   const rubble=new T.InstancedMesh(asteroid(54,1),farMat,145)
@@ -91,12 +95,19 @@ export function createScene(canvas) {
   scene.add(rubble)
   const dummy=new T.Object3D(),rng=random(97)
   const drifters=Array.from({length:145},()=> {
-    const a=rng()*Math.PI*2,d=1.94+rng()*9.9
+    const a=rng()*Math.PI*2,d=2.35+rng()*9.9
     return [Math.cos(a)*d,Math.sin(a)*d,rng()*39,.045+Math.pow(rng(),3)*.50,rng()*7]
   })
   const stones=Array.from({length:48},(_,i)=>{
     const s=new T.Mesh(geos[i%5],mats)
     scene.add(s);return s
+  })
+  // Wrecks outside the playable corridor provide close fly-bys from launch.
+  const outliers=Array.from({length:10},(_,i)=>{
+    const m=new T.Mesh(salvage[['hull','cargo','satellite'][i%3]],metal)
+    scene.add(m)
+    const a=i*2.399+.37
+    return {m,x:Math.cos(a)*2.82,y:Math.sin(a)*2.82,offset:11+i*4.27}
   })
   const streak=streaks();scene.add(streak.mesh)
   const pulse=flare(scene,glow,0,0,-16,56,0x4cafff,0)
@@ -123,6 +134,7 @@ export function createScene(canvas) {
   }
   function menu(t) {
     scene.background=sky(-1,w,h)
+    camera.rotation.z=0
     camera.position.set(0,0,12)
     camera.fov=42;camera.updateProjectionMatrix()
     const height=24*Math.tan(Math.PI*42/360)
@@ -138,7 +150,7 @@ export function createScene(canvas) {
     for(let i=0;i<titleRocks.length;i++){
       const [x,y,r,k]=titleRocks[i],s=stones[i]
       s.visible=!portrait||y<.35
-      s.geometry=geos[k]
+      s.geometry=geos[k];s.material=mats
       const yy=portrait?y*.94+.068:y
       const hh=height*1.32
       s.position.set((x-.5)*hh*ratio+.055*Math.cos(t*.19+i),(.5-yy)*hh+.036*Math.sin(t*.48+i),-3.84)
@@ -146,56 +158,71 @@ export function createScene(canvas) {
       s.scale.setScalar(r*hh*(portrait?.52:1))
     }
   }
-  function play(f,t,sub,impact) {
-    const s=f.sector,n=duration(s),wp=clamp((f.time+sub-n)/WARP,0,1)
-    const warp=Math.sin(wp*Math.PI)**1.25
+  function play(f,t,sub,impact,pilot,reduced) {
+    const s=f.sector
+    const lens=perspective(f,sub,ratio,pilot,reduced)
+    const {wp,warp,time,flow,speed}=lens
     const zone=systemIndex(s+(wp>.55?1:0))
     scene.background=sky(zone,w,h)
     sun.intensity=2.58;back.intensity=.94;hemi.intensity=.67;rim.intensity=3.67
     rim.color.set(systems[zone][2])
-    const portrait=ratio<.94
-    const half=Math.max(1.65,1.34/ratio)*(1+.34*warp)
-    const camZ=3.35
-    camera.fov=2*Math.atan(half/camZ)*180/Math.PI
-    camera.position.set(f.x*.19,f.y*.20+.41,camZ)
+    camera.position.set(lens.x,lens.y,lens.z)
+    camera.rotation.z=lens.roll
+    camera.fov=2*Math.atan(lens.lens)*180/Math.PI
     camera.updateProjectionMatrix()
-    camera.projectionMatrix.elements[9]=(portrait?-.105:.065)-.41/half
+    camera.projectionMatrix.elements[9]=lens.center*2-1
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
     camera.updateMatrixWorld()
+    shipTilt.visible=!pilot
     shipTilt.position.set(f.x,f.y,0)
     shipTilt.rotation.set(.245+f.vy*2.4, -f.vx*3.4,-f.vx*7.5)
     shipTilt.scale.setScalar(.055-.017*warp)
     ship.group.rotation.set(0,0,0)
-    ship.burn(2.76+warp*12+Math.hypot(f.vx,f.vy)*11,t)
-    const time=f.time+sub, tau=(f.tick+sub)/HZ
+    ship.burn(2.3+speed*.69+warp*12+Math.hypot(f.vx,f.vy)*11,t)
+    const tau=(f.tick+sub)/HZ
     pulse.material.opacity=warp*.71
     streak.mesh.visible=true
-    streak.update(tau,warp,wp+s)
+    streak.mesh.position.set(lens.x*.78,lens.y*.78,lens.z-3.35)
+    streak.update(flow,warp,wp+s,speed,pilot)
     if(wp===0) {
       let warn=null
-      f.rocks.forEach((rock,i)=>{
-        const a=stones[i]
-        a.geometry=geos[rock.key%5]
-        a.visible=true
-        a.position.set(rock.x,rock.y,zAt(rock,time))
-        a.rotation.set(rock.key%89+tau*.36,rock.key%21+tau*.58,tau*.18)
-        const size=rock.r*clamp((a.position.z+21)*.23,0,1)
-        a.scale.setScalar(size)
-        const left=rock.at-time
-        if(impact<0 && left<50 && left>2 && contact(rock,f.x,f.y) && (!warn||left<warn.left)) warn={left,a}
+      f.obstacles.forEach((body,i)=>{
+        const mesh=stones[i],rock=body.kind==='rock'
+        const z=zAt(body,time)
+        if(z>lens.z+body.r)return
+        mesh.geometry=rock?geos[body.key%5]:salvage[body.kind]
+        mesh.material=rock?mats:metal
+        mesh.visible=true
+        mesh.position.set(body.x,body.y,z)
+        if(rock) mesh.rotation.set(body.key%89+tau*.36,body.key%21+tau*.58,tau*.18,'XYZ')
+        else {
+          const {pitch,yaw}=orientation(body,tau)
+          mesh.rotation.set(pitch,yaw,spinAt(body,time),'ZXY')
+        }
+        const appear=clamp((time-body.born)/6,0,1)
+        mesh.scale.setScalar(body.r*appear)
+        const left=body.at-time
+        if(impact<0 && left<50 && left>1 && contact(body,f.x,f.y) && (!warn||left<warn.left))
+          warn={left,mesh}
       })
       if(warn){
-        const p=v.copy(warn.a.position).project(camera)
-        const r=warn.a.scale.x*h*camZ/(half*(camZ-warn.a.position.z))
-        warning.style.cssText='left:'+((p.x+1)*w/2)+'px;top:'+((1-p.y)*h/2)+'px;width:'+Math.max(22,r*1.32)+'px'
-        warning.hidden=false
+        const p=v.copy(warn.mesh.position).project(camera)
+        const diameter=warn.mesh.scale.x*h/(lens.lens*(lens.z-warn.mesh.position.z))
+        warningFor(warning,(p.x+1)*w/2,(1-p.y)*h/2,diameter)
       }
     }
     if(warp<.8) {
+      for(const {m,x,y,offset} of outliers){
+        const depth=(offset+flow*4.25)%43
+        m.visible=true
+        m.position.set(x,y,depth-38)
+        m.rotation.set(tau*.25+offset,offset+tau*.31,tau*.6+offset)
+        m.scale.setScalar((.44+.2*Math.cos(offset))*(1-warp)*clamp(depth*.25,0,1))
+      }
       rubble.visible=true
       drifters.forEach(([x,y,z,r,key],i)=>{
         // Side debris always clears the entire manoeuvring envelope.
-        const p=(z+tau*(5.95+key*.32))%39
+        const p=(z+flow*(5.95+key*.32))%39
         dummy.position.set(x,y,p-36)
         dummy.rotation.set(key+tau*.18,i+tau*.29,i*.172)
         dummy.scale.setScalar(r*(1-warp)*clamp(p/4,0,1))
@@ -205,32 +232,33 @@ export function createScene(canvas) {
     }
     if(impact>=0) {
       shipTilt.visible=false
-      hitLight.position.set(f.x,f.y,.4)
+      hitLight.position.set(f.x,f.y,pilot?-.46:.4)
       hitLight.material.opacity=clamp(1.25-impact*2,0,1)
       hitLight.scale.setScalar(1.1+impact*3.7)
       sparks.visible=impact<1.1
       debris.forEach((d,i)=>{
-        dummy.position.set(f.x,f.y,0).addScaledVector(d,impact)
+        dummy.position.set(f.x,f.y,pilot?-.59:0).addScaledVector(d,impact)
         dummy.scale.set(.014,.01,.08).multiplyScalar(Math.max(0,1.08-impact))
         dummy.quaternion.setFromUnitVectors(v.set(0,0,1),d.clone().normalize())
         dummy.updateMatrix();sparks.setMatrixAt(i,dummy.matrix)
       })
       sparks.instanceMatrix.needsUpdate=true
     }
-    return {wp,warp}
+    return lens
   }
   return {
     soften(){ if(quality>.65){quality*=.82;w=0} },
-    frame(f,t,sub,impact=-1) {
+    frame(f,t,sub,impact=-1,pilot=false,reduced=false) {
       resize()
       if(!w)return
       if(mode!==!!f) {mode=!!f;warning.hidden=true}
       warning.hidden=true
       for (const s of stones)s.visible=false
+      for (const entry of outliers)entry.m.visible=false
       shipTilt.visible=true
       sparks.visible=rubble.visible=streak.mesh.visible=false
       pulse.material.opacity=hitLight.material.opacity=0
-      const progress=f?play(f,t,sub,impact):menu(t)
+      const progress=f?play(f,t,sub,impact,pilot,reduced):menu(t)
       renderer.render(scene,camera)
       return progress
     }

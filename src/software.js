@@ -2,7 +2,10 @@
 // ranking are identical. The cached hangar art comes from tools/bake.mjs.
 import {asteroid} from './scene.js'
 import {systemIndex,systems} from './sky.js'
-import {HZ,WARP,clamp,duration,contact,zAt,random} from './flight.js'
+import {HZ,clamp,contact,zAt,random,spinAt} from './flight.js'
+import {Euler,Matrix4} from 'three'
+import {salvageMeshes,orientation} from './salvage.js'
+import {perspective,warningFor} from './camera.js'
 
 function image(src){const img=new Image();img.src=src;return img}
 function glow(ctx,x,y,r,color){
@@ -41,21 +44,32 @@ function atmosphere(canvas,w,h,index) {
     if(a>.93)glow(ctx,x,y,4,'#aed9ff77')
   }
 }
-function drawStone(ctx,points,x,y,size,angle) {
-  const c=Math.cos(angle),s=Math.sin(angle),triangles=[]
+// Use the same silhouettes, angular motion and camera as WebGL. Paint the
+// lower-detail triangles back to front, using a local orthographic projection.
+const rotation=new Matrix4(),euler=new Euler()
+function drawSolid(ctx,geometry,x,y,size,a,time,tau) {
+  const rock=a.kind==='rock',triangles=[]
+  if(rock)euler.set(a.key%89+tau*.36,a.key%21+tau*.58,tau*.18,'XYZ')
+  else{
+    const {pitch,yaw}=orientation(a,tau)
+    euler.set(pitch,yaw,spinAt(a,time),'ZXY')
+  }
+  const m=rotation.makeRotationFromEuler(euler).elements
+  const points=geometry.attributes.position.array,color=geometry.attributes.color.array
   for(let i=0;i<points.length;i+=9){
     const vertices=[]
     for(let j=i;j<i+9;j+=3){
-      const u=points[j]*c+points[j+2]*s,v=points[j+1],z=points[j+2]*c-points[j]*s
-      vertices.push(u,v,z)
+      const u=points[j],v=points[j+1],z=points[j+2]
+      vertices.push(m[0]*u+m[4]*v+m[8]*z,m[1]*u+m[5]*v+m[9]*z,m[2]*u+m[6]*v+m[10]*z)
     }
     const [ax,ay,az,bx,by,bz,cx,cy,cz]=vertices
     const nz=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax)
     if(nz<=0)continue
     const nx=(by-ay)*(cz-az)-(bz-az)*(cy-ay),ny=(bz-az)*(cx-ax)-(bx-ax)*(cz-az)
     const shade=clamp((-nx*.59+ny*.74+nz*.22)/Math.hypot(nx,ny,nz),0,1)
-    const l=45+shade*144
-    triangles.push([az+bz+cz,ax,ay,bx,by,cx,cy,'rgb('+l+','+l+','+(l+13)+')'])
+    const l=rock?50+shade*161:143+shade*132
+    const rgb='rgb('+[0,1,2].map(j=>Math.round(l*Math.sqrt(color[i+j]))+(j===2?11:0)).join(',')+')'
+    triangles.push([az+bz+cz,ax,ay,bx,by,cx,cy,rgb])
   }
   ctx.save();ctx.translate(x,y);ctx.scale(size,-size)
   ctx.lineWidth=1/size
@@ -69,9 +83,10 @@ export function software(canvas){
   const ctx=canvas.getContext('2d'),bg=document.createElement('canvas'),warn=document.querySelector('#warning')
   const craft=image('/kestrel.webp'),rng=random(37)
   const dots=Array.from({length:760},()=>[rng()*Math.PI*2,.08+rng()*.97,rng(),rng()])
-  const rocks=Array.from({length:4},(_,i)=>asteroid(i+13,1).attributes.position.array)
+  const rocks=Array.from({length:4},(_,i)=>asteroid(410+i*7,1))
+  const salvage=salvageMeshes(true)
   let key='',menu=null,last='',w,h
-  return {soften(){},frame(f,t,sub,impact=-1){
+  return {soften(){},frame(f,t,sub,impact=-1,pilot=false,reduced=false){
     w=canvas.clientWidth;h=canvas.clientHeight
     const aspect=w/h,mobile=aspect<.94
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;key=last=''}
@@ -87,52 +102,57 @@ export function software(canvas){
       }
       return
     }
-    const s=f.sector,time=f.time+sub,wp=clamp((time-duration(s))/WARP,0,1)
-    const warp=Math.sin(wp*Math.PI)**1.25, zone=systemIndex(s+(wp>.55?1:0))
+    const lens=perspective(f,sub,aspect,pilot,reduced)
+    const {time,wp,warp,speed,flow,roll}=lens
+    const zone=systemIndex(f.sector+(wp>.55?1:0))
     if(key!==zone) {
       bg.width=w;bg.height=h;atmosphere(bg,w,h,zone);key=zone;last=''
     }
     ctx.drawImage(bg,0,0)
-    const half=Math.max(1.65,1.34/aspect)*(1+.34*warp),scale=h/(2*half)
-    const horizon=h*(mobile?.4475:.5325)-.41*scale, cx=w*.5
-    const px=cx+f.x*.81*scale,py=horizon+(.41-f.y*.8)*scale
+    const focal=h/(2*lens.lens),scale=focal/lens.z
+    const horizon=h*lens.center,cx=w*.5
+    const px=pilot?cx:cx+(f.x-lens.x)*scale,py=pilot?horizon:horizon+(lens.y-f.y)*scale
     const clock=(f.tick+sub)/HZ
-    for(let i=0;i<137+warp*620;i++){
-      const [a,d,z,m]=dots[i],p=(z+clock*(.15+m*.1)+wp*2)%1
+    ctx.save();ctx.translate(cx,horizon);ctx.rotate(roll)
+    for(let i=0;i<Math.min(dots.length,171+speed*42+warp*580);i++){
+      const [a,d,z,m]=dots[i],p=(z+flow*(.15+m*.1)+wp*2)%1
       const r=d*Math.min(w,h)*.09/(1.04-p),x=Math.cos(a)*r,y=Math.sin(a)*r
-      if(i<51 && !wp){
+      if(i<51 && !wp && r>Math.min(w,h)*.22){
         const size=clamp(.14*r*m,1,52)
         ctx.fillStyle=['#1f2634','#363849','#464553'][i%3]
         ctx.beginPath()
         for(let n=0;n<7;n++){
           const u=n*.898+a+t*.13
-          ctx.lineTo(cx+x+Math.cos(u)*size,horizon+y+Math.sin(u)*size)
+          ctx.lineTo(x+Math.cos(u)*size,y+Math.sin(u)*size)
         }
         ctx.fill()
       }else{
-        const mul=1+.056+warp*1.86
-        ctx.beginPath();ctx.moveTo(cx+x,horizon+y);ctx.lineTo(cx+x*mul,horizon+y*mul)
+        const mul=1+.056*speed+warp*1.86
+        ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x*mul,y*mul)
         ctx.strokeStyle='rgba(143,210,255,'+(.16+m*.53)+')';ctx.stroke()
       }
     }
-    if(wp)glow(ctx,cx,horizon,h*.66,'#74caff'+Math.round(warp*240).toString(16).padStart(2,'0'))
-    else for(const a of f.rocks){
-      const z=zAt(a,time)
-      if(z>1.86)continue
-      const k=scale*3.35/(3.35-z),x=cx+k*(a.x-.19*f.x),y=horizon-k*(a.y-.2*f.y-.41)
-      drawStone(ctx,rocks[a.key%4],x,y,k*a.r,clock*.48+a.key%20)
-      if(a.at-time<50&&a.at-time>2&&contact(a,f.x,f.y)){
-        warn.style.cssText='left:'+x+'px;top:'+y+'px;width:'+Math.max(22,k*a.r*2.64)+'px'
-        warn.hidden=false
+    if(wp)glow(ctx,0,0,h*.66,'#74caff'+Math.round(warp*240).toString(16).padStart(2,'0'))
+    else for(const a of [...f.obstacles].sort((a,b)=>b.at-a.at)){
+      const depth=lens.z-zAt(a,time)
+      if(depth<.035)continue
+      const k=focal/depth,x=k*(a.x-lens.x),y=k*(lens.y-a.y)
+      const size=k*a.r*clamp((time-a.born)/6,0,1)
+      if(size<.5 || Math.abs(x)>w*.6+size*1.2 || Math.abs(y)>h*.68+size*1.2)continue
+      drawSolid(ctx,salvage[a.kind]||rocks[a.key%4],x,y,size,a,time,clock)
+      if(impact<0 && a.at-time<50 && a.at-time>1 && contact(a,f.x,f.y)){
+        const c=Math.cos(roll),s=Math.sin(roll)
+        warningFor(warn,cx+x*c-y*s,horizon+x*s+y*c,size*2)
       }
     }
-    if(impact>=0)glow(ctx,px,py,scale*(.47+impact),'#ff8025'+Math.round(255*Math.max(0,1-impact)).toString(16).padStart(2,'0'))
-    else if(craft.naturalWidth){
+    ctx.restore()
+    if(impact>=0)glow(ctx,px,py,(pilot?h:scale)*(.47+impact),'#ff8025'+Math.round(255*Math.max(0,1-impact)).toString(16).padStart(2,'0'))
+    else if(!pilot&&craft.naturalWidth){
       ctx.save();ctx.translate(px,py);ctx.rotate(f.vx*7.5)
       const width=scale*(.415-.11*warp)
       ctx.drawImage(craft,-width*.5,-width*.31,width,width*.615)
       ctx.restore()
     }
-    return {warp,wp}
+    return lens
   }}
 }

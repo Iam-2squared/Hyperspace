@@ -1,7 +1,8 @@
-import { HZ, WARP, clamp, command, createFlight, distance, duration, format, milestone, step } from './flight.js'
+import { HZ, clamp, command, createFlight, distance, duration, format, milestone, speedAt, step } from './flight.js'
 import { createScene } from './scene.js'
 import { systemIndex,systems } from './sky.js'
 import { software } from './software.js'
+import { instruments } from './cockpit.js'
 import { audioBus } from './audio.js'
 
 const $=id=>document.getElementById(id)
@@ -12,6 +13,28 @@ let app,player,flight,run,phase='login',dialogType='',playingSound=false
 let steering=null,x=0,y=0,bank=0,elapsed=0,last=performance.now(),impactTime=0
 let slowFrames=0, lastRender=0, locked=false
 const fail=msg=>{$('error').textContent=msg}
+const drawInstruments=instruments($('cockpit'),$('scope'),$('stick'))
+let pilot=true
+function cameraMode(first,save=true){
+  pilot=first
+  document.body.dataset.camera=pilot?'pilot':'chase'
+  $('firstPerson').setAttribute('aria-pressed',String(first))
+  $('thirdPerson').setAttribute('aria-pressed',String(!first))
+  $('instruments').hidden=!first
+  const hint=(first?'三人称':'一人称')+'に切り替え'
+  $('camera').title=hint+' (C)'
+  $('camera').setAttribute('aria-label',hint)
+  if(save){
+    try{localStorage.setItem('hyperspace.view',first?'pilot':'chase')}catch{}
+    audio.tap()
+  }
+}
+try{pilot=localStorage.getItem('hyperspace.view')!=='chase'}catch{}
+cameraMode(pilot,false)
+$('firstPerson').onclick=()=>cameraMode(true)
+$('thirdPerson').onclick=()=>cameraMode(false)
+$('camera').onclick=()=>cameraMode(!pilot)
+
 function deviceId(){
   let value
   try{value=localStorage.getItem('hyperspace.device')}catch{}
@@ -38,7 +61,7 @@ function view(name){
   phase=name
   const game=['flight','impact','paused','result'].includes(name)
   document.body.dataset.view=game?'flight':name
-  $('top').hidden=$('home').hidden=game
+  $('top').hidden=$('home').hidden=$('model').hidden=game
   $('hud').hidden=!['flight','paused'].includes(name)
   $('login').hidden=name!=='login'
   $('profile').hidden=$('launch').hidden=name!=='launch'
@@ -126,7 +149,11 @@ hud.onlostpointercapture=hud.onpointerup=hud.onpointercancel=e=>{
 }
 const controlCodes=['KeyA','KeyD','KeyW','KeyS','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']
 addEventListener('keydown',e=>{
-  if(phase!=='flight'||dialog.open)return
+  if(dialog.open||e.altKey||e.ctrlKey||e.metaKey)return
+  if(e.code==='KeyC'&&!e.repeat&&['launch','flight'].includes(phase)){
+    e.preventDefault();cameraMode(!pilot)
+  }
+  if(phase!=='flight')return
   if(controlCodes.includes(e.code)){e.preventDefault();keys.add(e.code)}
   if((e.code==='Escape'||e.code==='KeyP')&&!e.repeat){e.preventDefault();pause()}
 })
@@ -149,11 +176,15 @@ function panel(type,tag,title,action){
   if(!dialog.open)dialog.showModal()
   dialog.scrollTop=0
 }
+function engineLevel(){
+  const {sector,time}=flight
+  return time>=duration(sector)?1.85:1+(speedAt(sector,time)-1)*.28
+}
 function dismiss(){
   if(dialogType==='result')return
   dialog.close()
   if(phase==='paused') {
-    resetControls();view('flight');last=performance.now();audio.engine(1)
+    resetControls();view('flight');last=performance.now();audio.engine(engineLevel())
   }
 }
 $('dismiss').onclick=dismiss
@@ -217,7 +248,7 @@ async function start(){
   locked=$('start').disabled=$('accept').disabled=$('exit').disabled=true
   fail('');audio.tap()
   try{
-    const data=await api('start')
+    const data=await api('start',{physics:2})
     if(dialog.open)dialog.close()
     player.name=data.name
     flight=createFlight(data.seed)
@@ -285,7 +316,8 @@ function tick(){
   run.keys.push(key)
   step(flight,key)
   if(flight.time===duration(sector)){audio.warp();audio.engine(1.85)}
-  if(flight.sector!==sector){audio.engine(1);queueLeg(sector,true)}
+  else if(flight.time%6===0 && flight.time<duration(flight.sector))audio.engine(engineLevel())
+  if(flight.sector!==sector)queueLeg(sector,true)
   if(flight.dead){
     resetControls()
     audio.engine(0);audio.impact()
@@ -297,15 +329,17 @@ function label(el,text){if(el.textContent!==text)el.textContent=text}
 function render(sub) {
   if(!app)return
   const hitting=phase==='impact'||phase==='result'
-  const animation=app.frame(flight,reduced&&!flight?1:elapsed,sub,hitting?impactTime:-1)
-  if(!flight)return
+  const animation=app.frame(flight,reduced&&!flight?1:elapsed,sub,hitting?impactTime:-1,pilot,reduced)
+  if(!flight||!animation)return
   if(hitting){
     $('flash').style.background='#ff7237'
     $('flash').style.opacity=reduced?0:Math.max(0,.32-1.8*impactTime)
     return
   }
-  const {sector:s,time:time,tick}=flight, [val,unit]=format(distance(flight))
-  const {wp}=animation
+  const {sector:s,time,tick}=flight, [val,unit]=format(distance(flight))
+  const {wp,speed}=animation
+  if(pilot)drawInstruments(flight,animation)
+  label($('speed'),speed.toFixed(2)+'×')
   const system=systems[systemIndex(s+(wp>.53?1:0))]
   label($('sector'),'SECTOR '+String(s+1).padStart(2,'0'))
   label($('zone'),system[0]);label($('reading'),val);label($('unit'),unit)
@@ -317,7 +351,7 @@ function render(sub) {
   message.style.opacity=(wp>.02&&wp<.5)||intro?1:0
   label(message.firstElementChild,wp>0?'WARP':system[0])
   label(message.lastElementChild,wp>0?'CHECKPOINT '+String(s+1).padStart(2,'0'):system[1])
-  $('coach').hidden=tick>100 || steering || keys.size>0
+  $('coach').hidden=tick>100 || s>0 || steering || keys.size>0
   $('stick').style.opacity=wp>.05?.16:steering?.pointer!==undefined?1:.73
 }
 function frame(now){

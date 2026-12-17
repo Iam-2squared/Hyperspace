@@ -15,6 +15,8 @@
  <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8q3 4 0 8M19 5q6 7 0 14"/></symbol>
  <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6"/></symbol>
  <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+ <symbol id="cameraIcon" viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></symbol>
+ <symbol id="chaseIcon" viewBox="0 0 24 24"><path d="m12 3 9 16-9-4-9 4Z M9 20l-.5 1m6.5-1 .5 1"/></symbol>
  <symbol id="podium" viewBox="0 0 24 24"><path d="M3 20V10h6m0 10V4h6v16m0-7h6v7H3"/></symbol>
  <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17M14 5l7 7-7 7"/></symbol>
  <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-10 16-10 16 0"/></symbol>
@@ -50,6 +52,10 @@
   </form>
   <section id="launch" hidden>
     <div class="best"><span>自己ベスト</span><b id="best">—</b></div>
+    <div class="views" role="group" aria-label="飛行視点">
+      <button id="firstPerson" aria-pressed="true"><svg><use href="#eye"/></svg>一人称</button>
+      <button id="thirdPerson" aria-pressed="false"><svg><use href="#chaseIcon"/></svg>三人称</button>
+    </div>
     <button class="primary" id="start"><span>スタート</span><svg><use href="#arrow"/></svg></button>
     <nav><button id="ranks"><svg><use href="#podium"/></svg>ランキング</button>
     <button id="helpBtn"><svg><use href="#help"/></svg>遊び方</button></nav>
@@ -58,17 +64,25 @@
 </main>
 <div id="model"><div class="hair"></div><span>AV–07</span> KESTREL</div>
 <section id="hud" hidden>
-  <div class="zone"><span id="sector">SECTOR 01</span><b id="zone">UMBRA</b></div>
+  <div id="instruments" hidden aria-hidden="true">
+    <canvas id="cockpit"></canvas><canvas id="scope"></canvas>
+    <svg id="reticle" viewBox="0 0 104 44"><path d="M5 22h15l6 5h9m34 0h9l6-5h15M52 4v6"/><circle cx="52" cy="22" r="8"/><circle cx="52" cy="22" r="1"/></svg>
+  </div>
+  <div class="zone">
+    <span id="sector">SECTOR 01</span><b id="zone">UMBRA</b>
+    <div class="velocity" aria-label="速度倍率"><svg viewBox="0 0 24 24"><path d="m4 18 6-6-6-6m8 12 6-6-6-6"/></svg><output id="speed" aria-live="off">1.00×</output></div>
+  </div>
   <div id="progress">
     <div id="odometer"><b id="reading">0</b><span id="unit">km</span></div>
     <div class="track"><i id="fill"></i></div>
     <div class="next"><span id="next"></span><em>››</em></div>
   </div>
   <button class="icon" id="pause" aria-label="一時停止"><svg viewBox="0 0 24 24"><path stroke-width="3.5" d="M8 5v14m8-14v14"/></svg></button>
+  <button class="icon" id="camera" aria-label="三人称に切り替え" aria-keyshortcuts="C"><svg><use href="#cameraIcon"/></svg></button>
   <div id="warning" hidden></div>
   <div id="message"><b></b><span></span></div>
   <div id="stick" role="group" aria-label="操縦スティック"><i></i><div id="thumb"></div></div>
-  <div class="coach" id="coach">スティックを動かして岩を避ける</div>
+  <div class="coach" id="coach">スティックで岩やデブリを避ける</div>
 </section>
 <div id="flash"></div>
 <dialog id="modal" aria-labelledby="dialogTitle">
@@ -76,11 +90,13 @@
   <div id="tag" class="kicker"><i></i><span></span></div>
   <h2 id="dialogTitle"></h2>
   <article id="guide" hidden>
-    <p>前から飛んでくる岩を避けて、できるだけ遠くまで飛ぼう。<strong>一度でも当たると終了。</strong></p>
+    <p>岩や人工衛星、コンテナ、エンジンの残骸を避けよう。<strong>一度でも当たると終了。</strong></p>
     <h3>操縦</h3>
     <p>丸いスティックを好きな方向にドラッグ。画面のどこをなぞっても操縦できます。PCでは矢印キーか WASD も使えます。</p>
-    <h3>ワープ</h3>
-    <p>距離の下のゲージが満ちると自動でワープ。新しい宙域へ進むたびに岩の密度と速度が上がります。</p>
+    <h3>視点とレーダー</h3>
+    <p>右上のカメラボタンか C キーで視点を切り替えます。一人称では右下のレーダーに自機が水色の矢印、接近中の障害物がオレンジの点で表示されます。</p>
+    <h3>加速とワープ</h3>
+    <p>飛び続けるほど加速します。左上の数字は初速に対する倍率です。距離の下のゲージが満ちると自動でワープし、速度を保ったまま次の宙域へ進みます。</p>
   </article>
   <section id="score" hidden><div id="result"></div><span id="badge"></span></section>
   <section id="ranking" hidden>

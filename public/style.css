@@ -224,3 +224,50 @@ article strong{color:#ff9e79}
   #stick{left:max(13vw,103px);bottom:max(5vh,var(--bottom))}
   .coach{bottom:max(5vh,var(--bottom))}
 }
+
+/* Flight cameras and instruments */
+.views{display:flex;gap:4px;background:#070e19d9;padding:4px;border-radius:6px;border:1px solid #8faccc40;margin:0 0 14px}
+.views button{height:39px;flex:1;font-size:14px;letter-spacing:.08em;border:1px solid transparent;border-radius:3px;color:#aebed0}
+.views button[aria-pressed=true]{color:#def6ff;background:linear-gradient(115deg,#244361,#142a3d);border-color:#79cfff8a;box-shadow:inset 0 0 15px #519bf512}
+.views button[aria-pressed=true] svg{color:var(--ice)}
+#camera{position:absolute;top:calc(var(--top) + 52px);right:max(var(--edge),env(safe-area-inset-right));pointer-events:auto}
+#hud button.icon{background:#060e1ec9;box-shadow:0 1px 6px #0008}
+#hud button.icon:hover{background:#1b344ad9}
+.velocity{font-size:clamp(14px,1.44vw,19px);color:var(--ice);font-weight:650;display:flex;align-items:center;gap:3px;letter-spacing:.045em;font-variant-numeric:tabular-nums;line-height:1.2}
+.velocity svg{stroke-width:2.7;width:1em;height:1em}
+#cockpit{position:absolute;inset:0;width:100%;height:100%}
+#scope{position:absolute}
+#reticle{position:absolute;left:50%;top:46.5%;width:clamp(80px,14vmin,130px);height:auto;transform:translate(-50%,-50%);stroke-width:1.2;color:#adf4ffcb;filter:drop-shadow(0 0 3px #0c4964)}
+#warning{max-width:76vmin}
+[data-camera=pilot] #hud .zone,[data-camera=pilot] #hud #progress{text-shadow:0 0 6px #020711,1px 2px 3px #000}
+[data-camera=pilot] .zone{background:radial-gradient(ellipse at center,#040914ed,#04091466 69%,transparent 90%);padding:7px;margin:-7px}
+[data-camera=pilot] #hud #stick{background:radial-gradient(#061218de,#081321b3 54%,#142437bf 74%)}
+[data-camera=pilot] #hud .coach{background:#040811b8;padding:5px 12px;border-radius:3px}
+@media(min-aspect-ratio:94/100){
+  [data-camera=pilot] #hud .coach{bottom:12vh}
+  [data-camera=pilot] #hud #stick{left:max(13vw,calc(env(safe-area-inset-left) + 63px),94px);bottom:max(4.5vh,var(--bottom));width:clamp(87px,min(24vh,17vw),156px)}
+}
+@media(max-aspect-ratio:94/100){
+  #reticle{top:43.7%}
+  .velocity{font-size:13px}
+  #camera{top:calc(var(--top) + 47px)}
+  .zone{letter-spacing:.075em}
+  #home:has(#launch:not([hidden])){bottom:max(calc(var(--bottom) + 6dvh),8dvh)}
+}
+@media(max-height:690px) and (max-aspect-ratio:94/100){
+  #home:has(#launch:not([hidden])){bottom:calc(var(--bottom) + 2dvh)}
+  .views{margin-bottom:9px}
+  #start{height:49px}
+  .best{margin-bottom:8px}
+}
+@media(max-height:580px) and (min-aspect-ratio:94/100){
+  .views{margin-bottom:9px;padding:2px}
+  .views button{height:33px;font-size:12px}
+  .best{margin-bottom:5px}
+  #launch nav{margin-top:8px}
+  #launch nav button{height:37px;font-size:12px}
+  #camera{top:calc(var(--top) + 43px)}
+  .zone{gap:0}
+  .zone b{font-size:12px}
+  .zone span{font-size:9px}
+}

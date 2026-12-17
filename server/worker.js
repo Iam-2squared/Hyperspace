@@ -1,4 +1,5 @@
 import { HZ, WARP, distance, duration, replay } from '../src/flight.js'
+import { replayV1 } from './replay-v1.js'
 
 const cookie = '__Host-hyperspace'
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/
@@ -88,7 +89,7 @@ async function ranking(db,id) {
 
 async function finish(db,player,body,pass) {
   const {id,name}=player, {flight,sector,commands}=body
-  if (typeof flight!=='string' || flight.length!==36 || !Number.isSafeInteger(sector) || sector<0 ||
+  if (typeof flight!=='string' || !/^(?:v2_)?[a-f0-9-]{36}$/.test(flight) || !Number.isSafeInteger(sector) || sector<0 ||
     typeof commands!=='string'|| commands.length>1400 || !/^[A-Za-z0-9+/]+={0,2}$/.test(commands)) return error('飛行データが不正です。')
   const row=await db.prepare('SELECT seed,leg,ticks,started,complete FROM pilots WHERE account=? AND flight_id=?').bind(id,flight).first()
   if (!row) return error('別のフライトが開始されました。',409)
@@ -102,7 +103,8 @@ async function finish(db,player,body,pass) {
   const ticks=row.ticks+keys.length
   if(keys.length>duration(sector)+WARP || ticks*1000/HZ>Date.now()-row.started+1200)
     return error('飛行時間を確認できません。',422)
-  const f=replay(row.seed,keys,sector,pass)
+  const verify=flight.startsWith('v2_')?replay:replayV1
+  const f=verify(row.seed,keys,sector,pass)
   if(!f) return error('飛行結果を確認できません。',422)
   const where=' WHERE account=? AND flight_id=? AND leg=? AND complete=0'
   if(pass) {
@@ -120,7 +122,7 @@ export default {
   async fetch(req,env) {
     const url=new URL(req.url)
     if(url.pathname==='/api/health' && req.method==='GET')
-      return reply({game:'Hyperspace',version:'1.0.0',configured:!!(env.KGS_AUTH && env.KGS_HYPERSPACE_INTEGRATION_SECRET && env.DB)})
+      return reply({game:'Hyperspace',version:'1.1.0',configured:!!(env.KGS_AUTH && env.KGS_HYPERSPACE_INTEGRATION_SECRET && env.DB)})
     const action=/^\/api\/(login|logout|session|ranking|start|split|finish)$/.exec(url.pathname)?.[1]
     if(!action) return error('Not found',404)
     if(req.method!=='POST') return error('POST required',405)
@@ -132,7 +134,8 @@ export default {
       const who=await authenticate(req,env,body,action)
       if(who instanceof Response) return who
       if(action==='start') {
-        const seed=crypto.getRandomValues(new Uint32Array(1))[0], flight=crypto.randomUUID()
+        if(body.physics!==2)return error('新しいバージョンがあります。ページを再読み込みしてください。',409)
+        const seed=crypto.getRandomValues(new Uint32Array(1))[0], flight='v2_'+crypto.randomUUID()
         await env.DB.prepare('INSERT INTO pilots (account,name,flight_id,seed,started) VALUES(?,?,?,?,?) ON CONFLICT(account) DO UPDATE SET name=excluded.name,flight_id=excluded.flight_id,seed=excluded.seed,started=excluded.started,leg=0,ticks=0,complete=0')
           .bind(who.id,who.name,flight,seed,Date.now()).run()
         return reply({flight,seed,name:who.name})

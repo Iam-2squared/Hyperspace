@@ -27,7 +27,7 @@ test('auth gate fails closed and checks origin, body length, and account revocat
   const token=await signed(env)
   assert.equal((await post(env,'session',{},token)).status,200)
   await post(env,'logout',{},token)
-  const stale=await post(env,'start',{},token)
+  const stale=await post(env,'start',{physics:2},token)
   assert.equal(stale.status,401);assert.match(stale.headers.get('Set-Cookie'),/Max-Age=0/)
   delete env.KGS_AUTH
   assert.equal((await post(env,'login',login)).status,503)
@@ -39,7 +39,7 @@ test('display names do not expose attendance-number fallbacks or bidi controls',
   assert.equal(displayName({name:'11期・9番'}),'パイロット')
 })
 async function ready(env,token){
-  const response=await post(env,'start',{},token)
+  const response=await post(env,'start',{physics:2},token)
   assert.equal(response.status,200)
   const {seed,flight}=await response.json()
   return {seed,flight,f:createFlight(seed)}
@@ -49,7 +49,7 @@ function leg(f,pass){
   while(!f.dead && f.sector===sector){
     let key=ZERO
     if(pass){
-      const threats=f.rocks.filter(r=>r.at>f.time-5 && r.at<f.time+24)
+      const threats=f.obstacles.filter(r=>r.at>f.time-5 && r.at<f.time+24)
       let max=-Infinity,dx=0,dy=0
       for(let i=0;i<12;i++){
         const a=Math.PI*i/6,x=Math.cos(a)*.69,y=Math.sin(a)*.69
@@ -102,4 +102,17 @@ test('leg-by-leg replay continues past warp and rejects a missing checkpoint',as
   const last=leg(f,false)
   const response=await post(env,'finish',{flight,...last},user)
   assert.equal((await response.json()).board[0].best,distance(f))
+})
+test('in-flight v1 scores survive deployment and all new flights require v2',async()=>{
+  const env=testEnv(),user=await signed(env,4)
+  const legacy=crypto.randomUUID(),seed=719
+  assert.equal((await post(env,'start',{},user)).status,409)
+  const {flight}=await ready(env,user)
+  assert.match(flight,/^v2_/)
+  await env.DB.prepare('UPDATE pilots SET seed=?,flight_id=?,started=started-20000 WHERE flight_id=?').bind(seed,legacy,flight).run()
+  const record={sector:0,commands:Buffer.alloc(139,ZERO).toString('base64')}
+  assert.equal((await post(env,'finish',{...record,flight:'v2_'+legacy},user)).status,409)
+  const result=await post(env,'finish',{...record,flight:legacy},user)
+  assert.equal(result.status,200)
+  assert.equal((await result.json()).board[0].last,distance({sector:0,time:139}))
 })
