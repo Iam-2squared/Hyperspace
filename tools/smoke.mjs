@@ -11,6 +11,13 @@ const errors=[]
 async function launch(n,software){
   const p=await browser.newPage({viewport:{width:393,height:852},isMobile:true,hasTouch:true})
   p.on('pageerror',e=>errors.push(e.message))
+  const images=new Set()
+  p.on('response',res=>{
+    if(res.url().endsWith('.webp')){
+      if(res.ok())images.add(new URL(res.url()).pathname)
+      else errors.push('Failed to load '+res.url())
+    }
+  })
   p.on('console',m=>{if(/THREE.WebGLProgram: Shader Error/.test(m.text()))errors.push(m.text())})
   if(software)await p.addInitScript(()=>{
     const original=HTMLCanvasElement.prototype.getContext
@@ -29,6 +36,8 @@ async function launch(n,software){
   }
   await p.fill('#number',String(n));await p.fill('#pin','0000');await p.tap('#submit')
   await p.waitForSelector('#hud')
+  if(software)for(const file of ['scout','nereid','dust','kestrel'])assert.ok(images.has('/'+file+'.webp'),file)
+  else assert.equal(images.size,0)
   return p
 }
 try{

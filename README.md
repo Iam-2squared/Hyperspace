@@ -44,7 +44,7 @@ npm run test:browser
 ## 構成と配信
 
 - `src/universe.js` で天体、操縦、航路と時刻から計算した現在位置をブラウザとWorkerで共有します。
-- `src/expedition.js`、`src/cosmos.js`、`src/ship.js` がThree.jsで宇宙と機体を描画します。WebGL 2 が使えない端末では `src/canvas-flight.js` に切り替わります。
+- `src/expedition.js`、`src/cosmos.js`、`src/ship.js` がThree.jsで宇宙と機体を描画します。WebGL 2 が使えない端末では `src/canvas-flight.js` に切り替わります。この軽量版だけで使う天体と機体のWebP画像は、Chromiumを用意して `npm run bake` を実行すると同じ3Dモデルから再生成できます。
 - `server/worker.js` はKGS認証とセッション確認を行います。PINを探査用DBに保存しません。`server/explorer.js` は保存時の競合を検出し、観測圏と観測時刻を確認します。
 - `src/radio.js` と `server/fleet.js` はWebSocketとDurable Objectを使い、参加中の機体を同期します。通信のための位置更新はD1に書き込みません。
 - D1の `explorers` テーブルは旧版の `pilots` から独立しています。旧版の飛行記録とAPIは互換性のために残しています。

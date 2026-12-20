@@ -124,7 +124,7 @@ export default {
   async fetch(req,env) {
     const url=new URL(req.url)
     if(url.pathname==='/api/health' && req.method==='GET')
-      return reply({game:'Hyperspace',version:'2.0.0',configured:!!(env.KGS_AUTH && env.KGS_HYPERSPACE_INTEGRATION_SECRET && env.DB),fleet:!!env.FLEET})
+      return reply({game:'Hyperspace',version:'2.0.1',configured:!!(env.KGS_AUTH && env.KGS_HYPERSPACE_INTEGRATION_SECRET && env.DB),fleet:!!env.FLEET})
     if(url.pathname==='/api/fleet'){
       if(req.method!=='GET'||req.headers.get('Origin')!==url.origin||req.headers.get('Upgrade')?.toLowerCase()!=='websocket')return error('Forbidden',403)
       try{
