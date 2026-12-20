@@ -33,6 +33,10 @@ export function sfx(){
     if(a==='skill'){tone(3900,250,.43,.46,'wind');tone(weapon==='spear'?1280:880,360,.28,.08,'triangle')}
     if(a==='ultimate'){tone(150,39,.65,.4,'triangle');tone(5200,180,.7,.65,'wind')}
     if(a==='jump')tone(245,720,.23,.12)
+    if(a==='double'){tone(480,1040,.18,.115);tone(1600,640,.2,.19,'wind')}
+    if(a==='build'){tone(310,140,.115,.18,'triangle');tone(1150,490,.07,.11)}
+    if(a==='chip')tone(215,90,.115,.25,'triangle')
+    if(a==='break'){tone(142,47,.2,.32,'triangle');tone(3300,290,.25,.44,'wind')}
     if(a==='hit'){tone(170,55,.22,.34,'triangle');tone(7300,1400,.29,.37,'wind')}
     if(a==='tap')tone(630,740,.1,.1)
   }

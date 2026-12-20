@@ -213,3 +213,9 @@ body.playing{overflow:hidden;touch-action:none}
  .pick .tool{width:32px;height:32px}
  #armory .hint{margin-top:10px}
 }
+#field{cursor:crosshair;-webkit-touch-callout:none}
+#jump svg{height:41%}
+.jumps{display:flex;gap:3px;height:5px;margin-top:2px}
+.jumps i{width:calc(var(--unit)*.135);height:4px;border-radius:4px;background:var(--ink)}
+#jump[data-left="1"] .jumps i:first-child{background:#e9af00}
+#jump[data-left="1"] .jumps i:last-child,#jump[data-left="0"] .jumps i{background:#c5c9d0}

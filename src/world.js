@@ -1,19 +1,64 @@
-import {pose,steer,begin,launch,dash,equip,shotX} from './battle.js'
+import {inside,tileKey} from './terrain.js'
+import {clamp,pose,steer,begin,launch,dash,equip,shotX} from './battle.js'
+
+// Predict the server time at which an input arrives. Wall-clock adjustments
+// and periodic ping corrections must never restart an in-progress jump.
+export function movementClock(read=()=>performance.now()){
+  let last=read(),offset=Date.now()-last,target=offset,lag=0,first=true
+  function now(){
+    const n=read(),step=Math.max(0,n-last)*.055
+    offset+=clamp(target-offset,-step,step)
+    last=n
+    return n+offset
+  }
+  return {
+    now,
+    reset(t){last=read();offset=target=t-last;lag=0;first=true},
+    pong(t,rtt,idle){
+      const sample=clamp(rtt,0,300)
+      lag=first?sample:lag*.8+sample*.2
+      // The echo is already one return trip old. Allow another trip for
+      // local predictions to reach the server.
+      target=t+lag-read()
+      if(first&&idle)offset=target
+      first=false
+    },
+    remote(t){return t-lag}
+  }
+}
 
 // Only inputs go up the wire. Reapply unacknowledged commands for immediate
 // controls while reconciling health, positions and timers with the room.
 export function world(events){
-  const players=new Map(),shots=new Map()
-  let ws,alive=false,me='',sequence=0,pending=[],ahead=null,skew=0,lastPing=0
+  const players=new Map(),shots=new Map(),tiles=new Map(),clock=movementClock()
+  let ws,alive=false,me='',sequence=0,pending=[],ahead=null,blend=null,lastPing=0
   let renew,watchdog,heartbeat,retry,attempt=0
-  const now=()=>Date.now()+skew
-  const others=t=>Array.from(players.values()).filter(p=>p.id!==me).map(p=>pose(p,t))
+  const now=clock.now
+  const others=t=>Array.from(players.values()).filter(p=>p.id!==me).map(p=>pose(p,t,tiles))
+  function displayed(t){
+    const p=pose(ahead,t,tiles)
+    if(!blend)return p
+    const u=clamp((t-blend.t)/blend.ms)
+    if(u>=1){blend=null;return p}
+    const left=1-u*u*(3-2*u)
+    const x=p.x+blend.dx*left,y=Math.max(p.grounded?p.y:0,p.y+blend.dy*left)
+    if(!inside(tiles,x,y)){p.x=x;p.y=y}
+    return p
+  }
+  function reconcile(previous,t){
+    blend=null
+    if(!previous||!previous.hp||!ahead.hp)return
+    const current=pose(ahead,t,tiles)
+    const dx=previous.x-current.x,dy=previous.y-current.y
+    const error=Math.hypot(dx,dy)
+    if(error>.25&&error<210)blend={dx,dy,t,ms:Math.min(158,76+error)}
+  }
   function predict(p,m,t,initial=false){
-    const next=pose(p,t)
+    const next=pose(p,t,tiles)
     if(m.a==='move')steer(next,m.x,t)
     else if(m.a==='equip')equip(next,m.weapon)
     else if(m.a==='dash')dash(next,m.x,t)
-    else if(m.a!=='practice'){
+    else if(m.a!=='practice'&&m.a!=='build'&&m.a!=='chip'){
       const accepted=begin(next,m.a,others(t),t)
       if(initial&&accepted&&m.a!=='jump'){
         const shot=launch(next,m.n)
@@ -25,6 +70,7 @@ export function world(events){
   function input(a,x=0){
     if(!me||!ahead||ws?.readyState!==1)return
     const m={a,n:++sequence},t=now()
+    if(a==='build'||a==='chip'){m.i=x.i;m.j=x.j}
     if(a==='equip')m.weapon=x
     if(a==='move'||a==='dash')m.x=x
     pending.push({m,t})
@@ -35,7 +81,7 @@ export function world(events){
     clearTimeout(watchdog);clearTimeout(renew);clearTimeout(retry);clearInterval(heartbeat)
     const old=ws;ws=null
     if(old){old.onclose=old.onmessage=null;old.close(1000)}
-    players.clear();shots.clear();me='';sequence=0;pending=[];ahead=null
+    players.clear();shots.clear();tiles.clear();me='';sequence=0;pending=[];ahead=blend=null
   }
   function connect(){
     disconnect()
@@ -43,15 +89,14 @@ export function world(events){
     const url=new URL('/api/world',location.href)
     url.protocol=url.protocol==='https:'?'wss:':'ws:'
     const socket=ws=new WebSocket(url)
-    lastPing=Date.now()
+    lastPing=performance.now()
     watchdog=setTimeout(()=>socket.close(),10000)
     socket.onmessage=({data})=>{
       if(ws!==socket)return
       const msg=JSON.parse(data)
       if(msg.op==='pong'){
         clearTimeout(watchdog)
-        const correction=msg.t+(Date.now()-lastPing)*.5-Date.now()
-        if(Math.abs(skew-correction)>8)skew=correction
+        clock.pong(msg.t,performance.now()-lastPing,sequence===0)
         return
       }
       if(msg.op==='leave'){
@@ -62,11 +107,11 @@ export function world(events){
       }
       if(msg.op==='ready'){
         clearTimeout(watchdog)
-        me=msg.id;skew=msg.t-Date.now();attempt=0
+        me=msg.id;clock.reset(msg.t);attempt=0
         for(const s of msg.shots||[])shots.set(s.id,s)
         function ping(){
           if(socket.readyState!==1)return
-          lastPing=Date.now();socket.send('ping')
+          lastPing=performance.now();socket.send('ping')
           clearTimeout(watchdog);watchdog=setTimeout(()=>socket.close(),8500)
         }
         ping()
@@ -74,13 +119,23 @@ export function world(events){
         renew=setTimeout(()=>socket.close(4001),Math.max(1500,msg.until-msg.t-3000))
       }
       if(!me)return
+      const t=now()
+      const previous=ahead&&msg.players.some(p=>p.id===me)?displayed(t):null
+      if(msg.tiles){
+        for(const b of msg.tiles){
+          const key=tileKey(b.i,b.j)
+          if(b.hp)tiles.set(key,b)
+          else tiles.delete(key)
+        }
+        if(msg.op!=='ready')events.terrain(msg.tiles,t)
+      }
+      if(msg.blocked)events.blocked()
       if(msg.by===me&&msg.ack!=null){
         pending=pending.filter(item=>item.m.n>msg.ack)
         const key='local/'+msg.ack,preview=shots.get(key)
         if(preview&&msg.shot&&preview.face===msg.shot.face){
           // Ease out the local head start instead of pulling the blade back
           // by a network round trip when the confirmed shot arrives.
-          const t=now()
           msg.shot.correction={t,x:shotX(preview,t)-shotX(msg.shot,t)}
         }
         shots.delete(key)
@@ -94,6 +149,7 @@ export function world(events){
         if(p.id===me){
           ahead=p
           for(const item of pending)ahead=predict(ahead,item.m,Math.max(item.t,p.t))
+          reconcile(previous,t)
         }
       }
       if(msg.op==='ready')events.ready()
@@ -117,7 +173,8 @@ export function world(events){
     }
   }
   return {
-    get me(){return me},now,players,input,
+    get me(){return me},now,players,tiles,input,
+    self(t){return ahead?pose(ahead,t,tiles):null},
     get count(){return players.size-Number(players.has('dummy'))},
     open(){alive=true;attempt=0;connect()},
     close(){alive=false;disconnect()},
@@ -125,6 +182,6 @@ export function world(events){
       for(const [id,s] of shots)if(t>=s.end)shots.delete(id)
       return shots.values()
     },
-    frames(t){return ahead?[pose(ahead,t),...others(t)]:[]}
+    frames(t){return ahead?[displayed(t),...others(clock.remote(t))]:[]}
   }
 }

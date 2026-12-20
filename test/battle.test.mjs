@@ -5,6 +5,8 @@ import {
   createFighter,pose,steer,dash,equip,begin,strike,validCommand,distance,launch,contact,impact,shotX
 } from '../src/battle.js'
 import {Fleet} from '../server/fleet.js'
+import {BLOCK,CELL,BODY,RADIUS,inside,tileKey} from '../src/terrain.js'
+import {movementClock,world} from '../src/world.js'
 import worker,{displayName} from '../server/worker.js'
 import {testEnv} from '../tools/mock.mjs'
 import {readFileSync} from 'node:fs'
@@ -66,10 +68,11 @@ test('three sword cuts form a combo but a tap cannot hit twice',()=>{
   assert.equal(p.goldAt,start+CHARGE-3000)
 })
 test('normal attacks respect range, direction and jump height',()=>{
-  for(const change of [{x:250},{x:-30},{leap:start}]){
+  for(const change of [{x:250},{x:-30},{x:140}]){
     const {p,q}=setup()
     const now=start+LEAP/2
     steer(p,1,start)
+    if(change.x===140)begin(q,'jump',[],start)
     const attacker=pose(p,now),victim=pose(Object.assign(q,change),now)
     assert.ok(begin(attacker,'attack',[victim],now))
     assert.equal(strike(attacker,[victim],now).length,0)
@@ -78,16 +81,15 @@ test('normal attacks respect range, direction and jump height',()=>{
 test('jump height stays nonnegative and lands precisely even after a pause',()=>{
   const {p}=setup()
   assert.ok(begin(p,'jump',[],start))
-  assert.ok(!begin(p,'jump',[],start+300))
   assert.equal(pose(p,start).y,0)
   for(let i=1;i<LEAP;i++){
     const h=pose(p,start+i).y
     assert.ok(h>0&&h<=APEX)
   }
-  assert.equal(pose(p,start+LEAP/2).y,APEX)
+  assert.ok(Math.abs(pose(p,start+LEAP/2).y-APEX)<1e-7)
   assert.equal(pose(p,start+LEAP).y,0)
   assert.equal(pose(p,start+86400000).y,0)
-  assert.ok(begin(p,'jump',[],start+LEAP))
+  assert.ok(begin(pose(p,start+LEAP),'jump',[],start+LEAP))
 })
 test('airborne sword dash, knockback, knockout and revival stay on the same XY plane',()=>{
   const {p,q}=setup(),now=start+LEAP/2
@@ -99,8 +101,8 @@ test('airborne sword dash, knockback, knockout and revival stay on the same XY p
   assert.equal(strike(a,[b],now)[0].ko,true)
   for(let i=0;i<=REVIVE;i+=10){
     const y=pose(p,now+i).y
-    assert.equal(pose(a,now+i).y,y)
-    assert.equal(pose(b,now+i).y,y)
+    assert.ok(Math.abs(pose(a,now+i).y-y)<1e-7)
+    assert.ok(Math.abs(pose(b,now+i).y-y)<1e-7)
     assert.ok(y>=0)
   }
   const alive=pose(b,now+REVIVE)
@@ -337,4 +339,210 @@ test('all interactive IDs are unique and icon references resolve',()=>{
   const ids=[...html.matchAll(/ id="([^"]+)"/g)].map(m=>m[1])
   assert.equal(new Set(ids).size,ids.length)
   for(const m of html.matchAll(/href="#([^"]+)"/g))assert.ok(ids.includes(m[1]))
+})
+
+const board=(...points)=>new Map(points.map(([i,j])=>[tileKey(i,j),{i,j,hp:2}]))
+test('two jumps share a continuous arc, and ground contact restores both jumps',()=>{
+  const {p}=setup()
+  begin(p,'jump',[],start)
+  const second=pose(p,start+LEAP/2)
+  const y=second.y
+  assert.ok(begin(second,'jump',[],second.t))
+  assert.equal(second.y,y)
+  assert.equal(second.jumps,2)
+  assert.equal(begin(second,'jump',[],second.t+1),false)
+  const peak=pose(second,start+LEAP)
+  assert.ok(Math.abs(peak.y-2*APEX)<1e-6)
+  assert.equal(begin(peak,'jump',[],peak.t),false)
+  const floor=pose(peak,start+1300)
+  assert.ok(floor.grounded)
+  assert.equal(floor.jumps,0)
+  assert.ok(begin(floor,'jump',[],floor.t))
+})
+test('a 2x2 block stops a dash in either direction but can be jumped onto and walked off',()=>{
+  assert.equal(BLOCK,2*CELL)
+  for(const side of [1,-1]){
+    const tiles=board([side>0?1:-2,0]),{p}=setup()
+    dash(p,side,start)
+    const wall=pose(p,start+200,tiles)
+    assert.equal(wall.x,side*(BLOCK-RADIUS))
+    assert.equal(wall.y,0)
+    assert.ok(begin(wall,'jump',[],wall.t))
+    steer(wall,side,wall.t)
+    const above=pose(wall,wall.t+175,tiles)
+    steer(above,0,above.t)
+    const top=pose(above,wall.t+500,tiles)
+    assert.ok(top.grounded)
+    assert.equal(top.jumps,0)
+    assert.equal(top.y,BLOCK)
+    assert.ok(!inside(tiles,top.x,top.y))
+    const again={...top}
+    assert.ok(begin(again,'jump',[],again.t))
+    assert.ok(pose(again,again.t+200,tiles).y>BLOCK+120)
+    steer(top,side,top.t)
+    const drop=pose(top,top.t+185,tiles)
+    assert.ok(drop.y>0&&drop.y<BLOCK&&!drop.grounded)
+    assert.equal(pose(drop,top.t+500,tiles).y,0)
+  }
+})
+test('stacked blocks catch a falling player, and removing the top drops them by one level',()=>{
+  const {p}=setup(),tiles=board([0,0],[0,1],[0,2])
+  Object.assign(p,{x:32,y:390,vy:-1.2,grounded:false,jumps:2})
+  const top=pose(p,start+500,tiles)
+  assert.equal(top.y,3*BLOCK)
+  tiles.delete('0,2')
+  const lower=pose(top,top.t+500,tiles)
+  assert.equal(lower.y,2*BLOCK)
+  assert.ok(lower.grounded)
+  tiles.clear()
+  assert.equal(pose(lower,lower.t+600,tiles).y,0)
+})
+test('a ceiling stops upward motion and a player can never spawn inside a block',()=>{
+  const {p}=setup(),tiles=board([0,2],[-1,2])
+  begin(p,'jump',[],start)
+  const head=pose(p,start+64,tiles)
+  assert.ok(head.y<=2*BLOCK-BODY)
+  assert.ok(head.vy<=0)
+  assert.equal(pose(p,start+500,tiles).y,0)
+  const floor=board([0,0],[-1,0],[1,0],[2,0],[-2,0])
+  const q=createFighter('5','剣士',[],start,floor)
+  assert.ok(!inside(floor,q.x,q.y))
+  q.hp=0;q.revive=start+10;q.home={x:0,face:1}
+  const back=pose(q,q.revive,floor)
+  assert.ok(!inside(floor,back.x,back.y))
+})
+test('building is shared, rejects overlaps or fabricated positions and takes two taps to break',()=>{
+  const {room,clients:[a,b],send}=party(2)
+  for(const m of [{i:0,j:-1},{i:1.5,j:2},{i:'1',j:0},{i:100,j:Infinity}]){
+    assert.equal(validCommand({a:'build',n:1,...m}),false)
+  }
+  for(const i of [-1,0,1,135000])send(a,'build',{i,j:0})
+  assert.equal(room.tiles.size,0)
+  const cell={i:-2,j:0}
+  send(a,'build',{...cell,hp:999})
+  assert.deepEqual(b.out.at(-1).tiles,[{...cell,hp:2}])
+  send(b,'chip',cell)
+  assert.equal(a.out.at(-1).tiles[0].hp,1)
+  send(a,'build',cell)
+  assert.equal(room.tiles.get('-2,0').hp,1)
+  send(b,'chip',cell)
+  assert.equal(a.out.at(-1).tiles[0].hp,0)
+  assert.equal(room.tiles.size,0)
+})
+test('a shared floor is rebased at destruction, never retroactively dropped',()=>{
+  const {room,clients:[a,b],send}=party(2)
+  send(a,'build',{i:2,j:0})
+  Object.assign(b.info.p,{x:160,y:BLOCK,t:Date.now()-2000,grounded:true})
+  send(a,'chip',{i:2,j:0})
+  send(a,'chip',{i:2,j:0})
+  assert.equal(b.info.p.y,BLOCK)
+  assert.ok(!b.info.p.grounded)
+  assert.ok(pose(b.info.p,b.info.p.t+65,room.tiles).y>0)
+  assert.equal(pose(b.info.p,b.info.p.t+250,room.tiles).y,0)
+})
+test('melee attacks damage cover instead of a player behind it',()=>{
+  const {room,clients:[a,b],send}=party(2)
+  b.info.p.x=141
+  send(a,'build',{i:1,j:0})
+  send(a,'equip',{weapon:'spear'})
+  send(a,'attack')
+  assert.equal(b.info.p.hp,100)
+  assert.equal(room.tiles.get('1,0').hp,1)
+  a.info.p.ready=0
+  send(a,'attack')
+  assert.equal(room.tiles.size,0)
+  assert.equal(b.info.p.hp,100)
+})
+test('a fighter standing on a platform can only be hit by a projectile at their height',()=>{
+  const {p,q}=setup(),tiles=board([1,0])
+  q.y=BLOCK
+  assert.ok(begin(p,'skill',[q],start))
+  const shot=launch(p,1)
+  assert.equal(contact(shot,q,start,tiles),Infinity)
+  const high={...shot,y:BLOCK}
+  const at=contact(high,q,start,tiles)
+  assert.ok(at>start&&at<shot.end)
+  assert.equal(contact(high,{...q,y:0,x:180},start,tiles),Infinity)
+})
+test('a new wall intercepts a shot already in flight, with one skill or two arrows to break it',()=>{
+  for(const kind of ['attack','skill']){
+    const {room,clients:[a,b],send}=party(2)
+    b.info.p.x=300
+    send(a,'equip',{weapon:'bow'})
+    send(a,kind)
+    const shot=b.out.at(-1).shot
+    send(b,'build',{i:2,j:0})
+    room.advance(shot.end+1)
+    assert.equal(room.tiles.get('2,0')?.hp||0,kind==='attack'?1:0)
+    assert.equal(b.info.p.hp,100)
+    assert.equal(b.out.at(-1).stop,shot.id)
+    assert.equal(room.flights.size,0)
+  }
+})
+test('room persists tiles across hibernation and restores the damaged state on join',async()=>{
+  const store=new Map()
+  let loaded
+  const ctx={storage:{list:async()=>store,put:(k,v)=>store.set(k,v),delete:k=>store.delete(k)},
+    blockConcurrencyWhile:fn=>{loaded=fn()},getWebSockets:()=>[],acceptWebSocket(){}}
+  const room=new Fleet(ctx)
+  await loaded
+  const p=createFighter('t','T',[],start)
+  const ws={out:[],serializeAttachment(){},send(m){this.out.push(JSON.parse(m))}}
+  const b={i:4,j:5,hp:2}
+  room.updateTiles([b],[],{},start)
+  room.updateTiles([{...b,hp:1}],[],{},start)
+  const restored=new Fleet(ctx)
+  await loaded
+  restored.join(ws,{tag:'x',name:p.name,until:Date.now()+20000})
+  assert.deepEqual(ws.out[0].tiles,[{...b,hp:1}])
+  restored.updateTiles([{...b,hp:0}],[],{},start+2)
+  assert.equal(store.size,0)
+})
+test('movement clock never goes backward or makes a large adjustment in a single frame',()=>{
+  let time=0
+  const clock=movementClock(()=>time)
+  clock.reset(start)
+  let prev=clock.now()
+  for(let frame=0;frame<200;frame++){
+    time+=16
+    if(frame%30===0)clock.pong(start+time+(frame%60?260:-220),92,false)
+    const current=clock.now()
+    assert.ok(current-prev>15&&current-prev<17)
+    prev=current
+  }
+})
+test('a delayed acknowledgement does not rewind local jumps, including the second jump',t=>{
+  let time=0,ws
+  t.mock.method(performance,'now',()=>time)
+  const original=globalThis.WebSocket
+  globalThis.location={href:'https://example.test/'}
+  globalThis.WebSocket=class{
+    constructor(){ws=this;this.readyState=1}
+    send(){}
+    close(){}
+  }
+  const room=world({ready(){},count(){}})
+  t.after(()=>{room.close();globalThis.WebSocket=original;delete globalThis.location})
+  room.open()
+  const emit=msg=>ws.onmessage({data:JSON.stringify(msg)})
+  const {p}=setup()
+  emit({op:'ready',id:p.id,players:[p],t:start,until:start+100000})
+  time=120
+  emit({op:'pong',t:start+60})
+  let actor=p
+  for(let n=1;n<=2;n++){
+    room.input('jump')
+    const launchTime=room.now()
+    actor=pose(actor,launchTime+16)
+    begin(actor,'jump',[],actor.t)
+    time+=120
+    const y=room.frames(room.now())[0].y
+    emit({op:'update',players:[actor],by:p.id,action:'jump',ack:n,t:actor.t})
+    assert.ok(Math.abs(room.frames(room.now())[0].y-y)<.01)
+    time+=16
+    assert.ok(room.frames(room.now())[0].y>y)
+    time+=86
+  }
+  time+=800
+  assert.equal(room.frames(room.now())[0].y,0)
 })

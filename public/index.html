@@ -70,7 +70,7 @@
   </main>
 </section>
 <section id="arena" hidden>
-  <canvas id="field" aria-label="棒人間バトルのワールド"></canvas>
+  <canvas id="field" aria-label="戦場の方眼をタップして2×2マスのブロックを設置。ブロックを2回タップして破壊"></canvas>
   <header id="top">
     <div class="stats"><span id="count" aria-label="参加人数"><svg><use href="#people"/></svg><strong id="online">1</strong></span><span class="coords"><i>X</i><b id="x">0</b><i>Y</i><b id="y">0</b></span></div>
     <button id="settings" class="square" aria-label="設定"><svg><use href="#cog"/></svg></button>
@@ -81,7 +81,7 @@
     <div id="pad" aria-label="左右移動スティック"><i></i><i></i><span id="thumb"></span></div>
     <div id="actions">
       <button class="action" id="skill" aria-label="技、満タン時はダブルタップで必殺技"><span class="charge"></span><span class="cool"></span><svg><use href="#flying"/></svg><b>技</b></button>
-      <button class="action" id="jump" aria-label="ジャンプ"><svg><use href="#jumpSign"/></svg><b>ジャンプ</b></button>
+      <button class="action" id="jump" aria-label="ジャンプ"><svg><use href="#jumpSign"/></svg><b>ジャンプ</b><span class="jumps" aria-hidden="true"><i></i><i></i></span></button>
       <button class="action" id="attack" aria-label="通常攻撃"><svg><use href="#strike"/></svg><b>攻撃</b></button>
     </div>
     <div id="statusBar">
@@ -99,7 +99,8 @@
    <button class="line" id="practice"><svg><use href="#strike"/></svg>練習用の的<span>オフ</span></button>
    <div id="vision" role="group" aria-label="表示範囲"><b>視野</b><button data-zoom="near">近め</button><button data-zoom="wide" aria-pressed="true">広め</button><button data-zoom="far">最広</button></div>
    <div id="guide">
-     <p>左の丸を同じ方向へ素早く2回倒すとダッシュ。空中でも使えます。</p>
+     <p>空中でもう一度押すと二段ジャンプ。左の丸を同じ方向へ素早く2回倒すとダッシュ。</p>
+     <p>方眼をタップすると2×2マスの足場を設置。タップか通常攻撃を2回、技なら1回で壊せます。</p>
      <p>体力バーの横で武器を変更。技は前方へ飛び、金色の輪が一周したらダブルタップで必殺技が出ます。</p>
      <small>左右 A・D ／ ← →　ジャンプ Space・↑<br>攻撃 J　技 K　武器 1〜4</small>
    </div>

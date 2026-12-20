@@ -1,7 +1,10 @@
+import {integrate,inside,openGround,firstBlock} from './terrain.js'
+export {CELL} from './terrain.js'
 // X is horizontal. Y is the height of the feet above the one ground line.
 // Only directions and actions go up the wire. Both peers sample the same motion.
 export const RUN=396, STRIDE=1100, LEAP=440, SKILL=640, CHARGE=11000, REVIVE=2600
-export const GROUND=0, APEX=128, CELL=32, DASH=520, BURST=114
+export const GROUND=0, APEX=128, DASH=520, BURST=114
+const JUMP_SPEED=4*APEX/LEAP, GRAVITY=8*APEX/(LEAP*LEAP)
 export const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(v,b))
 export const distance=(a,b)=>Math.abs(a.x-b.x)
 export const weapons={
@@ -20,39 +23,35 @@ export const weapons={
 }
 export const ultimate={reach:248,damage:45,delay:470,knock:139,duration:552}
 export const moveFor=(weapon,kind)=>kind==='ultimate'?ultimate:weapons[weapon||'sword'][kind]
-export function spawn(others,t){
-  const alive=others.map(p=>pose(p,t)).filter(p=>p.hp)
-  if(!alive.length)return {x:0,y:GROUND,face:1}
+export function spawn(others,t,tiles){
+  const alive=others.map(p=>pose(p,t,tiles)).filter(p=>p.hp)
+  if(!alive.length)return {x:openGround(tiles,0),y:GROUND,face:1}
   const origin=Math.round(alive[0].x)
   for(let slot=1; ;slot++){
     for(const side of [1,-1]){
       const x=origin+side*slot*82
-      if(alive.every(p=>Math.abs(p.x-x)>58))return {x,y:GROUND,face:-side}
+      if(!inside(tiles,x,GROUND)&&alive.every(p=>Math.abs(p.x-x)>58))return {x,y:GROUND,face:-side}
     }
   }
 }
-export function createFighter(id,name,others,t){
-  return {id,name,...spawn(others,t),t,mx:0,walkEnd:0,leap:null,force:null,weapon:'sword',dashAt:0,
+export function createFighter(id,name,others,t,tiles){
+  return {id,name,...spawn(others,t,tiles),t,vy:0,jumps:0,grounded:true,mx:0,walkEnd:0,leap:null,force:null,weapon:'sword',dashAt:0,
     hp:100,score:0,revive:0,safe:0,hit:0,swing:null,ready:0,skillAt:0,goldAt:t+CHARGE}
 }
-function footY(p,t){
-  if(p.leap==null||t<=p.leap||t>=p.leap+LEAP)return GROUND
-  const u=(t-p.leap)/LEAP
-  return GROUND+4*APEX*u*(1-u)
-}
 const travel=(f,t)=>1-(1-clamp((t-f.t)/f.ms))**3
-function xAt(p,t){
-  const dt=Math.max(0,Math.min(p.walkEnd,t)-p.t)*RUN/1000
+function dx(p,start,end){
+  const dt=Math.max(0,Math.min(p.walkEnd,end)-start)
   const f=p.force
-  return p.x+p.mx*dt+(f?f.x*(travel(f,t)-travel(f,p.t)):0)
+  return p.mx*dt*RUN/1000+(f?f.x*(travel(f,end)-travel(f,start)):0)
 }
-export function pose(p,t){
+export function pose(p,t,tiles){
   if(p.revive&&t>=p.revive){
-    return {...p,x:p.home.x,y:GROUND,face:p.home.face,hp:100,home:null,revive:0,safe:p.revive+1400,
-      mx:0,force:null,leap:null,swing:null,hit:0,walkEnd:0,t}
+    return {...p,x:openGround(tiles,p.home.x),y:GROUND,face:p.home.face,hp:100,home:null,revive:0,safe:p.revive+1400,
+      mx:0,vy:0,jumps:0,grounded:true,force:null,leap:null,swing:null,hit:0,walkEnd:0,t}
   }
-  const f=p.force
-  return {...p,x:xAt(p,t),y:footY(p,t),
+  t=Math.max(t,p.t)
+  const f=p.force,motion=integrate(p,t,tiles,dx,GRAVITY)
+  return {...p,...motion,leap:motion.grounded?null:p.leap,
     force:f&&t<f.t+f.ms?f:null,mx:p.walkEnd>t?p.mx:0,t}
 }
 export function steer(p,mx,t){
@@ -76,8 +75,10 @@ export function equip(p,key){
 export function begin(p,kind,others,t){
   if(!p.hp)return false
   if(kind==='jump'){
-    if(p.leap!=null&&t-p.leap<LEAP)return false
-    p.leap=t
+    if(p.jumps>=2)return false
+    p.jumps=(p.jumps||0)+1
+    p.leap=t;p.liftX=p.x;p.liftY=p.y
+    p.vy=JUMP_SPEED;p.grounded=false
     return true
   }
   if(!['attack','skill','ultimate'].includes(kind)||t<p.ready||(kind!=='attack'&&t<p.skillAt)||
@@ -101,7 +102,7 @@ export function begin(p,kind,others,t){
   if(kind==='ultimate')p.goldAt=t+CHARGE
   return true
 }
-function damage(p,q,others,t,attack){
+function damage(p,q,others,t,attack,tiles){
   const {kind,face,combo,weapon}=attack,def=moveFor(weapon,kind)
   const amount=Math.min(q.hp,def.damage+(combo===2?6:0))
   q.hp-=amount;q.hit=t
@@ -109,21 +110,22 @@ function damage(p,q,others,t,attack){
   q.force={x:side*def.knock*(combo===2?2.2:1),ms:kind==='ultimate'?330:155,t}
   if(!q.hp){
     q.mx=q.walkEnd=0;q.swing=null;q.revive=t+REVIVE
-    q.home=spawn([p,...others.filter(r=>r.id!==q.id)],q.revive)
+    q.home=spawn([p,...others.filter(r=>r.id!==q.id)],q.revive,tiles)
     p.score++
   }
   return {id:q.id,x:q.x,y:q.y,amount,ko:!q.hp}
 }
-export function strike(p,others,t){
+export function strike(p,others,t,tiles){
   const {kind,face,weapon}=p.swing,def=moveFor(weapon,kind),hits=[]
   if(def.speed)return hits
+  const wall=kind!=='ultimate'&&firstBlock(tiles,p.x,p.y+39,face,def.reach)
   for(const q of others){
     if(!q.hp||q.safe>t||q.id===p.id)continue
     const gap=q.x-p.x,dy=q.y-p.y
     if(kind==='ultimate'){
       if(Math.hypot(gap,dy)>def.reach)continue
-    }else if(gap*face<0||Math.abs(gap)>def.reach||Math.abs(dy)>48)continue
-    hits.push(damage(p,q,others,t,p.swing))
+    }else if(gap*face<0||Math.abs(gap)>def.reach||(wall&&Math.abs(gap)>wall.gap)||Math.abs(dy)>48)continue
+    hits.push(damage(p,q,others,t,p.swing,tiles))
   }
   if(hits.length&&kind!=='ultimate')p.goldAt=Math.max(t,p.goldAt-1000)
   return hits
@@ -143,32 +145,36 @@ export function shotX(s,t){
 // Predict only until the next contact. Re-plan on every change of path.
 // Solve constant velocity directly. For jumps and impulses use 4 ms
 // samples, smaller than an arrow's width even in a head-on dash.
-export function contact(s,q,now){
+export function contact(s,q,now,tiles){
   if(!q.hp||q.id===s.by||q.safe>=s.end)return Infinity
   const def=moveFor(s.weapon,s.kind),start=Math.max(now,s.t,q.safe)
   const gap=(q.x-s.x)*s.face
   const drift=RUN*(s.end-start)/1000+Math.abs(q.force?.x||0)+def.radius
   if(gap< -drift||gap>def.reach+drift)return Infinity
-  if(!q.force&&(q.leap==null||start>=q.leap+LEAP)&&(!q.mx||q.walkEnd<=start||q.walkEnd>=s.end)){
-    if(s.y>def.height)return Infinity
-    const relative=(xAt(q,start)-shotX(s,start))*s.face
+  if(!q.force&&q.grounded&&(!q.mx||(!tiles?.size&&(q.walkEnd<=start||q.walkEnd>=s.end)))){
+    if(Math.abs(s.y-q.y)>def.height)return Infinity
+    const relative=(q.x+dx(q,q.t,start)-shotX(s,start))*s.face
     if(relative< -def.radius)return Infinity
     const speed=def.speed-(q.walkEnd>start?q.mx*RUN*s.face:0)
     const at=start+Math.ceil(1000*Math.max(0,relative-def.radius)/speed)
     return at<s.end?at:Infinity
   }
+  const point={...pose(q,start,tiles)}
   for(let t=start;t<s.end;t+=4){
-    const dx=(xAt(q,t)-s.x)*s.face-(t-s.t)*def.speed/1000
-    if(Math.abs(dx)<=def.radius&&Math.abs(footY(q,t)-s.y)<=def.height)return t
+    const gap=(point.x-s.x)*s.face-(t-s.t)*def.speed/1000
+    if(Math.abs(gap)<=def.radius&&Math.abs(point.y-s.y)<=def.height)return t
+    Object.assign(point,integrate(point,t+4,tiles,dx,GRAVITY))
+    point.t=t+4
   }
   return Infinity
 }
-export function impact(p,q,others,t,shot,first){
+export function impact(p,q,others,t,shot,first,tiles){
   if(first)p.goldAt=Math.max(t,p.goldAt-1000)
-  return damage(p,q,others,t,shot)
+  return damage(p,q,others,t,shot,tiles)
 }
 export function validCommand(m){
   if(!m||typeof m!=='object'||!Number.isSafeInteger(m.n)||m.n<1)return false
+  if(m.a==='build'||m.a==='chip')return Number.isSafeInteger(m.i)&&Number.isSafeInteger(m.j)&&m.j>=0
   if(m.a==='move')return Number.isFinite(m.x)&&Math.abs(m.x)<=1&&m.y===undefined
   if(m.a==='dash')return m.x===1||m.x===-1
   if(m.a==='equip')return typeof m.weapon==='string'&&Object.hasOwn(weapons,m.weapon)

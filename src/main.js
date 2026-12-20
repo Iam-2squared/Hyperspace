@@ -1,12 +1,14 @@
 import {world} from './world.js'
 import {renderer} from './draw.js'
-import {clamp,SKILL,CHARGE,CELL,LEAP,weapons} from './battle.js'
+import {clamp,SKILL,CHARGE,CELL,weapons} from './battle.js'
+import {tileKey} from './terrain.js'
 import {sfx} from './sound.js'
 const $=id=>document.getElementById(id)
 const audio=sfx(),view=renderer($('field')),menu=$('menu')
 let user=null,locked=false,messageTimer,stick=null,dx=0,previous='',sent=0
 let pendingSkill=0,tapTime=0,attackUntil=0,jumpUntil=0,lastHp=-1,lastStatus=0
 let lastFlick=0,flickDir=0,stickDir=0,selected=null,preferred=null
+let builder=null
 const keys=new Set(),touches=new Map()
 const armory=Object.keys(weapons)
 const skillIcons={sword:'flying',dual:'orbit',spear:'arts',bow:'wind'}
@@ -74,6 +76,11 @@ const room=world({
     document.body.classList.add('playing')
   },
   count:refreshCount,
+  terrain(changes,t){
+    const sound=view.terrain(changes,t)
+    if(sound)audio.play(sound)
+  },
+  blocked(){toast('ここにはブロックを置けません',950)},
   damage(msg){
     if(view.damage(msg,room.now()))audio.play('hit')
     if(msg.by===room.me&&msg.hits.some(h=>h.ko&&h.id!=='dummy'))toast('撃破！　'+room.players.get(room.me).score+' KO')
@@ -186,6 +193,7 @@ menu.onclick=e=>{
 const enabled=()=>room.me&&!menu.open&&!document.hidden
 function clearInput(sync=true){
   dx=0;stick=null;keys.clear();touches.clear()
+  builder=null;view.hover()
   jumpUntil=attackUntil=tapTime=lastFlick=flickDir=stickDir=0;clearTimeout(pendingSkill);pendingSkill=0
   $('thumb').style.transform=''
   for(const button of $('actions').children)button.classList.remove('active')
@@ -205,7 +213,7 @@ function flick(side){
   const n=performance.now()
   if(flickDir===side&&n-lastFlick<=doubleTap){
     flickDir=lastFlick=0
-    const t=room.now(),p=room.frames(t)[0]
+    const t=room.now(),p=room.self(t)
     if(p?.hp&&t>=(p.dashAt||0)){room.input('dash',side);audio.play('dash')}
   }else{flickDir=side;lastFlick=n}
 }
@@ -219,6 +227,32 @@ function drag(e){
   if(Math.abs(dx)>.54&&stickDir!==Math.sign(dx)){stickDir=Math.sign(dx);flick(stickDir)}
 }
 const pad=$('pad')
+const field=$('field')
+field.onpointerdown=e=>{
+  if(!enabled()||e.button!==0||builder!==null||!room.self(room.now())?.hp)return
+  if(!view.point(e.clientX,e.clientY))return
+  e.preventDefault()
+  builder=e.pointerId
+  field.setPointerCapture(builder)
+  view.hover(e.clientX,e.clientY)
+}
+field.onpointermove=e=>{
+  if(enabled()&&(e.pointerId===builder||(builder===null&&e.pointerType==='mouse')))
+    view.hover(e.clientX,e.clientY)
+}
+field.onpointerleave=()=>{if(builder===null)view.hover()}
+field.onpointercancel=field.onlostpointercapture=e=>{
+  if(e.pointerId===builder){builder=null;view.hover()}
+}
+field.onpointerup=e=>{
+  if(e.pointerId!==builder)return
+  builder=null;view.hover()
+  if(!enabled()||!room.self(room.now())?.hp)return
+  const tile=view.point(e.clientX,e.clientY)
+  if(!tile)return
+  const filled=room.tiles.has(tileKey(tile.i,tile.j))
+  room.input(filled?'chip':'build',tile)
+}
 pad.onpointerdown=e=>{
   if(!enabled()||stick!==null)return
   e.preventDefault();stick=e.pointerId;pad.setPointerCapture(stick);drag(e)
@@ -230,11 +264,11 @@ pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>{
 }
 function action(a,buffer=true){
   if(!enabled())return
-  const t=room.now(),p=room.frames(t)[0]
+  const t=room.now(),p=room.self(t)
   if(!p?.hp)return
   if(a==='jump'){
-    if(p.leap==null||t-p.leap>=LEAP){jumpUntil=0;room.input(a);audio.play(a)}
-    else if(buffer)jumpUntil=t+80
+    if(p.jumps<2){jumpUntil=0;room.input(a);audio.play(p.jumps?'double':'jump')}
+    else if(buffer&&p.vy<0)jumpUntil=t+65
     return
   }
   if(a==='attack'){
@@ -246,7 +280,7 @@ function action(a,buffer=true){
   const cast=kind=>{
     pendingSkill=0
     if(!enabled())return
-    const now=room.now(),q=room.frames(now)[0]
+    const now=room.now(),q=room.self(now)
     if(!q?.hp||now<q.skillAt)return
     if(now<q.ready){
       pendingSkill=setTimeout(()=>cast(kind),q.ready-now+6);return
@@ -317,15 +351,23 @@ function status(p,t){
     lastHp=p.hp
   }
   if(!p.hp)$('respawn').textContent=Math.ceil((p.revive-t)/1000)+'秒後に復活'
-  $('x').textContent=Math.round(p.x/CELL);$('y').textContent=Math.round(p.y/CELL)
+  const x=String(Math.round(p.x/CELL)),y=String(Math.round(p.y/CELL))
+  if($('x').textContent!==x)$('x').textContent=x
+  if($('y').textContent!==y)$('y').textContent=y
+  const left=String(2-p.jumps)
+  if($('jump').dataset.left!==left){
+    $('jump').dataset.left=left
+    $('jump').setAttribute('aria-label','ジャンプ、残り'+left+'回')
+  }
   const gold=1-clamp((p.goldAt-t)/CHARGE),cd=1-clamp((p.skillAt-t)/SKILL)
   const skill=$('skill')
   skill.classList.toggle('cooling',cd<1)
   skill.classList.toggle('charged',gold>=1)
   skill.style.setProperty('--amount',gold*360+'deg')
   skill.style.setProperty('--cd',cd*360+'deg')
-  skill.querySelector('b').textContent=gold>=1?'技 ×2':'技'
-  skill.setAttribute('aria-label','技、'+weapons[selected].art+(gold>=1?'、ダブルタップで必殺技':''))
+  const caption=gold>=1?'技 ×2':'技',label='技、'+weapons[selected].art+(gold>=1?'、ダブルタップで必殺技':'')
+  if(skill.querySelector('b').textContent!==caption)skill.querySelector('b').textContent=caption
+  if(skill.getAttribute('aria-label')!==label)skill.setAttribute('aria-label',label)
 }
 function loop(time){
   requestAnimationFrame(loop)
@@ -337,7 +379,7 @@ function loop(time){
     if(!pendingSkill&&(attackUntil>=now||keys.has('j')||[...touches.values()].includes('attack')))action('attack',false)
   }
   const t=room.now(),list=room.frames(t)
-  view.draw(list,t,room.projectiles(t))
+  view.draw(list,t,room.projectiles(t),room.tiles)
   if(time-lastStatus>30){status(list[0],t);lastStatus=time}
 }
 requestAnimationFrame(loop)

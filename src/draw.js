@@ -1,3 +1,4 @@
+import {BLOCK,tileKey,touches} from './terrain.js'
 import {clamp,CELL,moveFor,ultimate,distance,shotX} from './battle.js'
 const INK='#0c0d0f',GOLD='#ffcd11',TAU=Math.PI*2
 const sin=Math.sin,cos=Math.cos
@@ -6,7 +7,7 @@ export function renderer(canvas){
   const c=canvas.getContext('2d',{alpha:false})
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
   let w=0,h=0,zoom=1,dpr,centerX=0,centerY=0,targets=[],shake=0,shakeAt=0
-  let last=0,camera=null,lead=0,scale=1
+  let last=0,camera=null,lead=0,scale=1,rise=0,preview=null,fragments=[]
   function disk(x,y,r,color){
     c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,TAU);c.fill()
   }
@@ -42,7 +43,7 @@ export function renderer(canvas){
         if(x>9&&x<w-28)text(String(i),x,centerY+23,11,axis,2)
       }
     }
-    for(let i=1;i*step<=centerY;i++){
+    for(let i=Math.max(1,Math.ceil((centerY-h)/step));i*step<=centerY;i++){
       const y=Math.round((centerY-i*step)*dpr)/dpr
       c.fillStyle=i%5===0?'#cdd3d8':'#e5e9ed'
       c.fillRect(0,y-.5,w,i%5===0?1.2:.85)
@@ -60,6 +61,74 @@ export function renderer(canvas){
     c.fillStyle=INK;c.fillRect(0,centerY,w,3)
     poly(INK,w-2,centerY+1,w-14,centerY-4,w-14,centerY+6)
     text('X',w-16,centerY+22,12,INK,2)
+  }
+  function point(x,y){
+    if(!w||x<0||x>=w||y<0||y>=Math.min(centerY,h))return null
+    return {i:Math.floor((x-centerX)/(zoom*BLOCK)),j:Math.floor((centerY-y)/(zoom*BLOCK))}
+  }
+  function paintBlock(b){
+    const x=b.i*BLOCK,y=-(b.j+1)*BLOCK
+    c.fillStyle=b.hp===1?'#fff1dd':'#e8edf1'
+    c.fillRect(x,y,BLOCK,BLOCK)
+    c.fillStyle=b.hp===1?'#ff905b':GOLD
+    c.fillRect(x,y,BLOCK,7)
+    stroke('#a9b3bb',1.3,x+CELL,y+8,x+CELL,y+BLOCK)
+    stroke('#a9b3bb',1.3,x,y+CELL,x+BLOCK,y+CELL)
+    stroke(INK,1.8,x,y+7,x+BLOCK,y+7)
+    for(const dx of [8,56])for(const dy of [15,56])disk(x+dx,y+dy,2.3,'#556069')
+    c.strokeStyle=INK;c.lineWidth=2.8;c.strokeRect(x,y,BLOCK,BLOCK)
+    if(b.hp===1){
+      stroke(INK,3.2,x+38,y,x+24,y+24,x+39,y+30,x+21,y+53,x+25,y+64)
+      stroke(INK,2.4,x+31,y+39,x+47,y+44,x+53,y+38,x+64,y+51)
+    }
+  }
+  function structures(tiles,list,t){
+    if(tiles?.size){
+      const i0=Math.floor(-centerX/zoom/BLOCK),i1=Math.floor((w-centerX)/zoom/BLOCK)
+      const j0=Math.max(0,Math.floor((centerY-h)/zoom/BLOCK)),j1=Math.floor(centerY/zoom/BLOCK)
+      if(tiles.size<(i1-i0+1)*(j1-j0+1)){
+        for(const b of tiles.values())if(b.i>=i0&&b.i<=i1&&b.j>=j0&&b.j<=j1)paintBlock(b)
+      }else{
+        for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){
+          const b=tiles.get(tileKey(i,j))
+          if(b)paintBlock(b)
+        }
+      }
+    }
+    if(preview){
+      const b=point(preview.x,preview.y)
+      if(b){
+        const x=b.i*BLOCK,y=-(b.j+1)*BLOCK
+        const occupied=tiles.has(tileKey(b.i,b.j))
+        const denied=!occupied&&list.some(p=>p.hp&&touches(b,p))
+        c.save();c.fillStyle=denied||occupied?'#ff653235':'#ffcb1345'
+        c.fillRect(x,y,BLOCK,BLOCK)
+        c.strokeStyle=denied||occupied?'#c9461b':'#b88500'
+        c.lineWidth=2.4;c.setLineDash([7,4]);c.strokeRect(x+1,y+1,BLOCK-2,BLOCK-2)
+        c.restore()
+        if(!occupied){
+          stroke(denied?'#c9461b':INK,3,x+22,y+32,x+42,y+32)
+          if(!denied)stroke(INK,3,x+32,y+22,x+32,y+42)
+        }
+      }
+    }
+    if(!fragments.length)return
+    fragments=fragments.filter(b=>t-b.time<310)
+    for(const b of fragments){
+      const u=clamp((t-b.time)/310)
+      const x=(b.i+.5)*BLOCK,y=-(b.j+.5)*BLOCK
+      c.save()
+      c.globalAlpha=1-u
+      if(b.hp===2){
+        c.strokeStyle=GOLD;c.lineWidth=3
+        c.strokeRect(x-32-u*8,y-32-u*8,64+16*u,64+16*u)
+      }else for(let k=0;k<(b.hp?5:12);k++){
+        const a=k*2.4,r=9+u*(32+(k%4)*11),size=(k%3+2)*(2-u)
+        c.fillStyle=k%3===1?GOLD:INK
+        c.fillRect(x+cos(a)*r,y+sin(a)*r+u*u*43,size,size)
+      }
+      c.restore()
+    }
   }
   function sword(x,y,a,power){
     c.save();c.translate(x,y);c.rotate(a)
@@ -215,6 +284,14 @@ export function renderer(canvas){
     if(p.id==='dummy'){
       c.save();c.rotate(hit*.15);dummy(p);c.restore();c.restore();return
     }
+    if(!reduced&&p.jumps===2&&p.leap!=null&&t-p.leap<210){
+      const u=clamp((t-p.leap)/210)
+      c.save();c.translate(p.liftX-p.x,p.y-p.liftY)
+      c.globalAlpha=1-u;c.scale(1,.28)
+      c.beginPath();c.arc(0,0,14+u*51,0,TAU)
+      c.lineWidth=6;c.strokeStyle=INK;c.stroke()
+      c.lineWidth=3;c.strokeStyle=GOLD;c.stroke();c.restore()
+    }
     const face=striking?swing.face:p.face
     const weapon=(striking?swing.weapon:p.weapon)||'sword'
     const burst=p.force?.burst
@@ -241,9 +318,10 @@ export function renderer(canvas){
       for(let i=0;i<7;i++)poly(i%2?INK:GOLD,6,-12-i*6,-64-(i%3)*31,-12-i*6,-15,-10-i*6)
       c.restore()
     }
-    if(burst||p.y>2){
-      stroke(color,6.8,0,hips,-10,-14,-24,-18)
-      stroke(color,6.8,0,hips,19,hips+1,16,-7,21,-6)
+    if(burst||!p.grounded){
+      const tuck=burst?1:clamp(.58+p.vy*.35,.15,1)
+      stroke(color,6.8,0,hips,-10,-14,-19-5*tuck,-4-14*tuck)
+      stroke(color,6.8,0,hips,19,hips+11-tuck*10,16,-3-tuck*7,21,-2-tuck*7)
     }else if(running&&!skill){
       for(const sign of [-1,1]){
         const end=step*sign*25,knee=sign*step*14+7,raise=Math.max(0,cos(phase)*sign)*20
@@ -364,13 +442,25 @@ export function renderer(canvas){
     const x=centerX+p.x*zoom
     if(x>12&&x<w-12)return
     const side=Math.sign(p.x-me.x),px=side<0?34:w-34
-    const py=centerY-85*zoom
+    const py=clamp(centerY-(me.y+85)*zoom,56,h-50)
     c.save();c.translate(px,py);c.scale(side,1)
     poly(INK,12,0,-7,8,-2,0,-7,-8)
     c.restore();text(String(Math.ceil(distance(p,me)/CELL)),px,py+16,11)
   }
   return {
-    reset(){camera=null;targets=[];last=lead=0},
+    reset(){camera=preview=null;targets=[];fragments=[];last=lead=rise=0},
+    point,
+    hover(x,y){preview=x==null?null:{x,y}},
+    terrain(tiles,time){
+      let sound
+      for(const b of tiles){
+        const x=centerX+(b.i+.5)*BLOCK*zoom,y=centerY-(b.j+.5)*BLOCK*zoom
+        if(x< -48||x>w+48||y< -48||y>h+48)continue
+        sound=b.hp===2?'build':b.hp?'chip':'break'
+        if(!reduced)fragments.push({...b,time})
+      }
+      return sound
+    },
     setZoom(value){scale=value;w=0},
     damage(msg,time){
       const shown=msg.hits.filter(h=>Math.abs(centerX+h.x*zoom-w*.5)<w*.5+32)
@@ -379,11 +469,11 @@ export function renderer(canvas){
       shake=msg.action==='ultimate'?9:msg.action==='skill'?5:3;shakeAt=time
       return true
     },
-    draw(list,t,shots=[]){
+    draw(list,t,shots=[],tiles){
       const me=list[0]
       if(!me)return
       if(w!==innerWidth||h!==innerHeight){
-        w=innerWidth;h=innerHeight;dpr=Math.min(devicePixelRatio,2.25)
+        w=innerWidth;h=innerHeight;dpr=Math.min(devicePixelRatio,2,Math.max(1,Math.sqrt(2500000/(w*h))))
         canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr)
         zoom=clamp(Math.min(w/548,h/620),.54,1.04)*scale
         c.setTransform(dpr,0,0,dpr,0,0)
@@ -397,20 +487,25 @@ export function renderer(canvas){
       const ahead=reduced?0:me.mx*Math.min(w*.09,68*zoom)
       lead+=(ahead-lead)*(1-Math.exp(-dt*.009))
       centerX=w*.5-camera*zoom-lead+bounce*sin(t*.1)
-      centerY=Math.round(h*(w<h?.55:.605))
+      const floor=Math.round(h*(w<h?.55:.605))
+      const follow=Math.max(0,(me.y+105)*zoom+58-floor)
+      if(Math.abs(rise-follow)>h*.65)rise=follow
+      else rise+=(follow-rise)*(1-Math.exp(-dt*.029))
+      centerY=floor+(rise<.2?0:rise)
       grid()
       const visible=list.filter(p=>Math.abs(centerX+p.x*zoom-w*.5)<w*.5+240*zoom)
       c.save();c.beginPath();c.rect(0,0,w,centerY+1);c.clip()
       c.translate(centerX,centerY);c.scale(zoom,zoom)
-      for(const p of visible)special(p,t)
-      for(const p of visible)if(p!==me)fighter(p,t,false)
+      structures(tiles,visible,t)
+      for(const p of visible)special(p,p.t)
+      for(const p of visible)if(p!==me)fighter(p,p.t,false)
       fighter(me,t,true)
       for(const s of shots)projectile(s,t)
       particles(t);c.restore()
       const stack=[]
       for(const p of visible){
         if(centerX+p.x*zoom<0||centerX+p.x*zoom>w)continue
-        label(p,t,p===me,stack)
+        if(centerY-(p.y+65)*zoom<h+22)label(p,t,p===me,stack)
       }
       if(list.length>1){
         const nearest=list.slice(1).filter(p=>p.hp).sort((a,b)=>distance(me,a)-distance(me,b))[0]
