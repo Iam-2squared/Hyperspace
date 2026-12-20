@@ -1,31 +1,41 @@
-import {pose,steer,begin} from './battle.js'
+import {pose,steer,begin,launch,dash,equip,shotX} from './battle.js'
 
 // Only inputs go up the wire. Reapply unacknowledged commands for immediate
 // controls while reconciling health, positions and timers with the room.
 export function world(events){
-  const players=new Map()
+  const players=new Map(),shots=new Map()
   let ws,alive=false,me='',sequence=0,pending=[],ahead=null,skew=0,lastPing=0
   let renew,watchdog,heartbeat,retry,attempt=0
   const now=()=>Date.now()+skew
   const others=t=>Array.from(players.values()).filter(p=>p.id!==me).map(p=>pose(p,t))
-  function predict(p,m,t){
+  function predict(p,m,t,initial=false){
     const next=pose(p,t)
     if(m.a==='move')steer(next,m.x,t)
-    else if(m.a!=='practice')begin(next,m.a,others(t),t)
+    else if(m.a==='equip')equip(next,m.weapon)
+    else if(m.a==='dash')dash(next,m.x,t)
+    else if(m.a!=='practice'){
+      const accepted=begin(next,m.a,others(t),t)
+      if(initial&&accepted&&m.a!=='jump'){
+        const shot=launch(next,m.n)
+        if(shot)shots.set('local/'+m.n,shot)
+      }
+    }
     return next
   }
   function input(a,x=0){
     if(!me||!ahead||ws?.readyState!==1)return
-    const m={a,n:++sequence,x},t=now()
+    const m={a,n:++sequence},t=now()
+    if(a==='equip')m.weapon=x
+    if(a==='move'||a==='dash')m.x=x
     pending.push({m,t})
-    ahead=predict(ahead,m,t)
+    ahead=predict(ahead,m,t,true)
     ws.send(JSON.stringify(m))
   }
   function disconnect(){
     clearTimeout(watchdog);clearTimeout(renew);clearTimeout(retry);clearInterval(heartbeat)
     const old=ws;ws=null
     if(old){old.onclose=old.onmessage=null;old.close(1000)}
-    players.clear();me='';sequence=0;pending=[];ahead=null
+    players.clear();shots.clear();me='';sequence=0;pending=[];ahead=null
   }
   function connect(){
     disconnect()
@@ -46,12 +56,14 @@ export function world(events){
       }
       if(msg.op==='leave'){
         players.delete(msg.id)
+        for(const [id,s] of shots)if(s.by===msg.id)shots.delete(id)
         events.count()
         return
       }
       if(msg.op==='ready'){
         clearTimeout(watchdog)
         me=msg.id;skew=msg.t-Date.now();attempt=0
+        for(const s of msg.shots||[])shots.set(s.id,s)
         function ping(){
           if(socket.readyState!==1)return
           lastPing=Date.now();socket.send('ping')
@@ -62,7 +74,19 @@ export function world(events){
         renew=setTimeout(()=>socket.close(4001),Math.max(1500,msg.until-msg.t-3000))
       }
       if(!me)return
-      if(msg.by===me)pending=pending.filter(item=>item.m.n>msg.ack)
+      if(msg.by===me&&msg.ack!=null){
+        pending=pending.filter(item=>item.m.n>msg.ack)
+        const key='local/'+msg.ack,preview=shots.get(key)
+        if(preview&&msg.shot&&preview.face===msg.shot.face){
+          // Ease out the local head start instead of pulling the blade back
+          // by a network round trip when the confirmed shot arrives.
+          const t=now()
+          msg.shot.correction={t,x:shotX(preview,t)-shotX(msg.shot,t)}
+        }
+        shots.delete(key)
+      }
+      if(msg.shot)shots.set(msg.shot.id,msg.shot)
+      if(msg.stop)shots.delete(msg.stop)
       if(msg.target)players.set('dummy',msg.target)
       else players.delete('dummy')
       for(const p of msg.players){
@@ -97,6 +121,10 @@ export function world(events){
     get count(){return players.size-Number(players.has('dummy'))},
     open(){alive=true;attempt=0;connect()},
     close(){alive=false;disconnect()},
+    projectiles(t){
+      for(const [id,s] of shots)if(t>=s.end)shots.delete(id)
+      return shots.values()
+    },
     frames(t){return ahead?[pose(ahead,t),...others(t)]:[]}
   }
 }

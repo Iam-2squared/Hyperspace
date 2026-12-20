@@ -1,12 +1,16 @@
 import {world} from './world.js'
 import {renderer} from './draw.js'
-import {clamp,SKILL,CHARGE,CELL,LEAP} from './battle.js'
+import {clamp,SKILL,CHARGE,CELL,LEAP,weapons} from './battle.js'
 import {sfx} from './sound.js'
 const $=id=>document.getElementById(id)
 const audio=sfx(),view=renderer($('field')),menu=$('menu')
-let user=null,locked=false,messageTimer,stick=null,dx=0,previous='',sent=0,nextAttack=0
-let pendingSkill=0,tapTime=0,held=false,lastHp=-1,lastStatus=0
+let user=null,locked=false,messageTimer,stick=null,dx=0,previous='',sent=0
+let pendingSkill=0,tapTime=0,attackUntil=0,jumpUntil=0,lastHp=-1,lastStatus=0
+let lastFlick=0,flickDir=0,stickDir=0,selected=null,preferred=null
 const keys=new Set(),touches=new Map()
+const armory=Object.keys(weapons)
+const skillIcons={sword:'flying',dual:'orbit',spear:'arts',bow:'wind'}
+const doubleTap=240
 const fail=msg=>{$('error').textContent=msg}
 function toast(message,ms=1950){
   clearTimeout(messageTimer);$('message').textContent=message;$('message').hidden=false
@@ -61,6 +65,9 @@ function refreshCount(){
 const room=world({
   ready(){
     clearInput(false);view.reset();lastStatus=0;lastHp=-1
+    const player=room.players.get(room.me)
+    if(preferred&&preferred!==player.weapon)room.input('equip',preferred)
+    showWeapon(preferred||player.weapon||'sword')
     $('homeScreen').hidden=true;$('arena').hidden=false;$('message').hidden=true
     $('play').disabled=false;fail('')
     window.scrollTo(0,0)
@@ -68,7 +75,7 @@ const room=world({
   },
   count:refreshCount,
   damage(msg){
-    view.damage(msg,room.now());audio.play('hit')
+    if(view.damage(msg,room.now()))audio.play('hit')
     if(msg.by===room.me&&msg.hits.some(h=>h.ko&&h.id!=='dummy'))toast('撃破！　'+room.players.get(room.me).score+' KO')
   },
   check:()=>api('session'),
@@ -82,6 +89,7 @@ function home(error=''){
   if(menu.open)menu.close()
   $('arena').hidden=true;$('homeScreen').hidden=false
   $('login').hidden=!!user;$('lobby').hidden=!user
+  if(!user)preferred=null
   $('play').disabled=false
   document.body.classList.remove('playing')
   $('yourName').textContent=user?.name||''
@@ -125,7 +133,47 @@ function openMenu(weapon){
 }
 $('settings').onclick=()=>openMenu(false)
 $('weapon').onclick=()=>openMenu(true)
-$('equip').onclick=$('close').onclick=()=>{menu.close();audio.play('tap')}
+$('close').onclick=()=>{menu.close();audio.play('tap')}
+function showWeapon(key){
+  if(key===selected)return
+  selected=key
+  const item=weapons[key]
+  for(const id of ['weapon','lobbyWeapon'])$(id).querySelector('use').setAttribute('href','#'+item.icon)
+  $('lobbyWeapon').querySelector('b').textContent=item.name
+  $('weapon').querySelector('strong').textContent=item.name
+  $('weapon').setAttribute('aria-label','武器を変更、現在は'+item.name)
+  $('attack').querySelector('use').setAttribute('href',key==='sword'?'#strike':'#'+item.icon)
+  $('skill').querySelector('use').setAttribute('href','#'+skillIcons[key])
+  for(const el of $('loadout').children)el.setAttribute('aria-pressed',String(el.dataset.key===key))
+}
+function choose(key){
+  if(!room.me||!key)return
+  if(menu.open)menu.close()
+  clearTimeout(pendingSkill);pendingSkill=tapTime=0
+  preferred=key
+  if(key!==selected){room.input('equip',key);showWeapon(key)}
+  audio.play('tap')
+}
+armory.forEach((key,index)=>{
+  const w=weapons[key],button=document.createElement('button')
+  button.className='pick';button.dataset.key=key
+  const icon=(name,cls='')=>'<svg class="'+cls+'"><use href="#'+name+'"/></svg>'
+  button.innerHTML='<i>'+(index+1)+'</i>'+icon('tick','selected')+icon(w.icon,'tool')+
+    '<strong>'+w.name+'</strong><small>'+w.style+'</small><span class="art">'+icon(skillIcons[key])+w.art+'</span>'
+  button.onclick=()=>choose(key)
+  $('loadout').append(button)
+})
+function setView(mode){
+  const scale={near:1.36,wide:1,far:.79}
+  if(!Object.hasOwn(scale,mode))mode='wide'
+  view.setZoom(scale[mode])
+  for(const el of $('vision').querySelectorAll('button'))el.setAttribute('aria-pressed',String(el.dataset.zoom===mode))
+  try{localStorage.setItem('stick.view',mode)}catch{}
+}
+let savedView
+try{savedView=localStorage.getItem('stick.view')}catch{}
+setView(savedView)
+for(const el of $('vision').querySelectorAll('button'))el.onclick=()=>{setView(el.dataset.zoom);audio.play('tap')}
 $('practice').onclick=()=>{
   if(room.count===1)room.input('practice')
   menu.close()
@@ -137,8 +185,8 @@ menu.onclick=e=>{
 }
 const enabled=()=>room.me&&!menu.open&&!document.hidden
 function clearInput(sync=true){
-  dx=0;held=false;stick=null;keys.clear();touches.clear()
-  nextAttack=tapTime=0;clearTimeout(pendingSkill);pendingSkill=0
+  dx=0;stick=null;keys.clear();touches.clear()
+  jumpUntil=attackUntil=tapTime=lastFlick=flickDir=stickDir=0;clearTimeout(pendingSkill);pendingSkill=0
   $('thumb').style.transform=''
   for(const button of $('actions').children)button.classList.remove('active')
   if(sync&&room.me)move(true)
@@ -148,17 +196,27 @@ const pressed=(...list)=>list.some(k=>keys.has(k))?1:0
 function move(force=false){
   const x=clamp(dx+pressed('d','arrowright')-pressed('a','arrowleft'),-1,1)
   const n=performance.now(),ix=Math.round(x*50)/50
-  if(ix===previous&&(!ix||n-sent<620))return
-  if(!force&&n-sent<72&&ix&&previous&&Math.sign(ix)===Math.sign(previous))return
+  if(ix===previous&&(!ix||n-sent<465))return
+  if(!force&&n-sent<52&&ix&&previous&&Math.sign(ix)===Math.sign(previous))return
   if(previous===''&&!ix){previous=0;return}
   room.input('move',ix);previous=ix;sent=n
+}
+function flick(side){
+  const n=performance.now()
+  if(flickDir===side&&n-lastFlick<=doubleTap){
+    flickDir=lastFlick=0
+    const t=room.now(),p=room.frames(t)[0]
+    if(p?.hp&&t>=(p.dashAt||0)){room.input('dash',side);audio.play('dash')}
+  }else{flickDir=side;lastFlick=n}
 }
 function drag(e){
   const r=$('pad').getBoundingClientRect(),reach=r.width*.275
   const x=(e.clientX-r.left-r.width*.5)/reach
-  dx=Math.abs(x)<.115?0:clamp(x,-1,1)
-  $('thumb').style.transform='translateX('+dx*reach+'px)'
+  dx=Math.abs(x)<.105?0:Math.sign(x)*clamp(Math.abs(x)*1.33+.12)
+  $('thumb').style.transform='translateX('+clamp(x,-1,1)*reach+'px)'
   move()
+  if(!dx)stickDir=0
+  if(Math.abs(dx)>.54&&stickDir!==Math.sign(dx)){stickDir=Math.sign(dx);flick(stickDir)}
 }
 const pad=$('pad')
 pad.onpointerdown=e=>{
@@ -168,19 +226,20 @@ pad.onpointerdown=e=>{
 pad.onpointermove=e=>{if(e.pointerId===stick)drag(e)}
 pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>{
   if(e.pointerId!==stick)return
-  stick=null;dx=0;$('thumb').style.transform='';move(true)
+  stick=null;stickDir=dx=0;$('thumb').style.transform='';move(true)
 }
-function action(a){
+function action(a,buffer=true){
   if(!enabled())return
   const t=room.now(),p=room.frames(t)[0]
   if(!p?.hp)return
   if(a==='jump'){
-    if(!p.leap||t-p.leap>=LEAP+65){room.input(a);audio.play(a)}
+    if(p.leap==null||t-p.leap>=LEAP){jumpUntil=0;room.input(a);audio.play(a)}
+    else if(buffer)jumpUntil=t+80
     return
   }
   if(a==='attack'){
-    if(t<Math.max(p.ready,nextAttack))return
-    nextAttack=t+318;room.input(a);audio.play(a)
+    if(t<p.ready||pendingSkill){if(buffer)attackUntil=t+82;return}
+    attackUntil=0;room.input(a);audio.play(a,p.weapon)
     return
   }
   if(t<p.skillAt)return
@@ -192,13 +251,13 @@ function action(a){
     if(now<q.ready){
       pendingSkill=setTimeout(()=>cast(kind),q.ready-now+6);return
     }
-    room.input(kind);audio.play(kind)
+    room.input(kind);audio.play(kind,q.weapon)
   }
   if(t>=p.goldAt){
-    if(pendingSkill&&t-tapTime<=288){
+    if(pendingSkill&&t-tapTime<=doubleTap){
       clearTimeout(pendingSkill);tapTime=0;cast('ultimate')
     }else if(!pendingSkill){
-      tapTime=t;pendingSkill=setTimeout(()=>cast('skill'),285)
+      tapTime=t;pendingSkill=setTimeout(()=>cast('skill'),doubleTap)
     }
   }else if(!pendingSkill)cast('skill')
 }
@@ -222,15 +281,19 @@ for(const button of $('actions').children){
 }
 const controls={j:'attack',k:'skill',' ':'jump',w:'jump',arrowup:'jump'}
 document.addEventListener('keydown',e=>{
-  if(!enabled()||e.metaKey||e.ctrlKey||e.altKey)return
+  if(e.metaKey||e.ctrlKey||e.altKey)return
   const k=e.key.toLowerCase()
+  if(room.me&&(!menu.open||!$('armory').hidden)&&/^[1-4]$/.test(k)){
+    e.preventDefault();if(!e.repeat)choose(armory[Number(k)-1]);return
+  }
+  if(!enabled())return
   if(!['arrowleft','arrowright','arrowup','w','a','d','j','k',' ','escape','e'].includes(k))return
   e.preventDefault()
   if(e.repeat)return
   if(k==='escape'||k==='e'){openMenu(k==='e');return}
   keys.add(k)
   if(controls[k])activeButton(controls[k],true)
-  else move()
+  else{move();flick(k==='a'||k==='arrowleft'?-1:1)}
 })
 document.addEventListener('keyup',e=>{
   const k=e.key.toLowerCase()
@@ -244,6 +307,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)clearInput(
 window.addEventListener('pagehide',()=>{if(!$('arena').hidden)room.close()})
 window.addEventListener('pageshow',e=>{if(e.persisted&&user&&!$('arena').hidden)join()})
 function status(p,t){
+  showWeapon(p.weapon||'sword')
   if(lastHp!==p.hp){
     $('hp').textContent=p.hp;$('health').setAttribute('aria-valuenow',p.hp)
     $('life').style.transform='scaleX('+p.hp/100+')'
@@ -261,18 +325,19 @@ function status(p,t){
   skill.style.setProperty('--amount',gold*360+'deg')
   skill.style.setProperty('--cd',cd*360+'deg')
   skill.querySelector('b').textContent=gold>=1?'技 ×2':'技'
-  skill.setAttribute('aria-label',gold>=1?'技、ダブルタップで必殺技':'技')
+  skill.setAttribute('aria-label','技、'+weapons[selected].art+(gold>=1?'、ダブルタップで必殺技':''))
 }
 function loop(time){
   requestAnimationFrame(loop)
   if(!room.me||document.hidden)return
   if(enabled()){
     move()
-    held=keys.has('j')||[...touches.values()].includes('attack')
-    if(held&&!pendingSkill&&room.now()>=nextAttack)action('attack')
+    const now=room.now()
+    if(jumpUntil>=now)action('jump',false)
+    if(!pendingSkill&&(attackUntil>=now||keys.has('j')||[...touches.values()].includes('attack')))action('attack',false)
   }
   const t=room.now(),list=room.frames(t)
-  view.draw(list,t)
+  view.draw(list,t,room.projectiles(t))
   if(time-lastStatus>30){status(list[0],t);lastStatus=time}
 }
 requestAnimationFrame(loop)

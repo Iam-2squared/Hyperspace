@@ -84,7 +84,7 @@ input::placeholder{color:#96999e;font-weight:500}
 #life{position:absolute;inset:0;background:#6deb98;transition:transform .23s ease-out;transform-origin:left;z-index:-1}
 #health svg{width:16px;height:16px}
 #health strong{position:absolute;left:0;width:100%;text-align:center;font-weight:900;font-size:13px;font-variant-numeric:tabular-nums}
-#weapon{width:56px;height:45px;gap:2px;font-size:12px}
+#weapon{height:45px;font-size:12px}
 #weapon svg{width:25px;height:25px}
 #ko,#message{pointer-events:none;position:absolute;top:calc(var(--top) + 60px);left:50%;transform:translateX(-50%);font-size:13px;font-weight:800;padding:8px 17px;border-radius:20px;background:var(--ink);color:white;text-align:center;width:max-content;max-width:90%}
 #ko{top:30%;background:none;color:var(--ink)}
@@ -98,7 +98,7 @@ dialog h2{font-size:21px}
 .line{width:100%;height:48px;margin-bottom:12px;padding:0 12px;font-size:14px}
 .line span{display:flex;gap:4px;align-items:center;margin-left:auto;background:#e9eaed;font-size:12px;border-radius:8px;padding:5px 9px}
 .line span svg{width:15px;height:15px}
-.line.on span,#equip span{background:var(--lemon)}
+.line.on span{background:var(--lemon)}
 #guide{font-size:13px;line-height:1.65;font-weight:550;margin-top:19px}
 #guide p{margin-bottom:9px}
 #guide small{font-weight:650;color:#666}
@@ -178,3 +178,38 @@ dialog h2{font-size:21px}
  *{transition:none!important}
 }
 body.playing{overflow:hidden;touch-action:none}
+#weapon{width:78px;gap:5px}
+#weapon i{width:6px;height:6px;border-top:2px solid;border-left:2px solid;transform:translateY(2px) rotate(45deg);margin-left:1px}
+#vision{display:flex;align-items:center;gap:5px;font-size:13px;margin-top:15px}
+#vision b{margin:0 auto 0 4px}
+#vision button{width:23%;height:34px;border-radius:9px;background:#eff1f3}
+#vision button[aria-pressed=true]{background:var(--lemon);border:2px solid}
+#loadout{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pick{min-width:0;position:relative;display:grid;grid-template-columns:auto 1fr;gap:2px 7px;justify-items:start;text-align:left;align-content:center;padding:17px 9px 13px;border:2px solid;border-radius:13px;min-height:110px}
+.pick .tool{height:38px;width:38px;grid-row:1/3}
+.pick strong{font-size:17px;letter-spacing:.03em;line-height:1.2;align-self:end}
+.pick small{font-size:10.5px;font-weight:650;align-self:start;white-space:nowrap;color:#46474c}
+.pick .art{grid-column:1/3;display:flex;align-items:center;gap:5px;justify-content:center;margin-top:8px;font-size:12px;justify-self:stretch;border-top:1px solid #18181824;padding-top:8px}
+.pick .art svg{width:16px;height:16px}
+.pick i,.pick .selected{position:absolute;font-size:10px;top:4px;left:8px;color:#696b6f}
+.pick[aria-pressed=true]{background:var(--lemon)}
+.pick[aria-pressed=true] i{color:inherit}
+.pick .selected{left:auto;right:5px;width:19px;height:19px;display:none;background:var(--ink);border-radius:100px;color:white;padding:3px;stroke-width:3.4}
+.pick[aria-pressed=true] .selected{display:block}
+.pick:active{transform:scale(.96)}
+@media (hover:hover){.pick[aria-pressed=false]:hover{background:#fff8d8}}
+@media (max-width:375px){
+ dialog{padding:16px}
+ .pick{padding:20px 6px 9px;column-gap:4px}
+ .pick .tool{width:31px;height:31px}
+ #armory .hint{font-size:10px}
+}
+@media (max-height:560px) and (min-aspect-ratio:1/1){
+ #weapon{width:62px;gap:3px;font-size:11px}
+ #weapon svg{width:20px}
+ #menu:has(#armory:not([hidden])){width:min(93vw,620px);padding:15px}
+ #loadout{grid-template-columns:repeat(4,1fr);gap:7px}
+ .pick{padding:20px 5px 9px;column-gap:3px}
+ .pick .tool{width:32px;height:32px}
+ #armory .hint{margin-top:10px}
+}

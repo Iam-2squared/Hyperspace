@@ -21,10 +21,16 @@ export function sfx(){
     }
     voice.start();voice.stop(t+duration)
   }
-  function play(a){
+  function play(a,weapon){
     if(!on)return
-    if(a==='attack')tone(2800,280,.24,.27,'wind')
-    if(a==='skill'){tone(3900,250,.43,.46,'wind');tone(880,360,.28,.08,'triangle')}
+    if(a==='attack'){
+      if(weapon==='bow'){tone(720,135,.125,.115,'triangle');tone(5700,1400,.21,.2,'wind')}
+      else if(weapon==='dual')tone(4800,590,.115,.23,'wind')
+      else if(weapon==='spear')tone(520,3400,.18,.33,'wind')
+      else tone(2900,330,.165,.29,'wind')
+    }
+    if(a==='dash')tone(1900,90,.17,.55,'wind')
+    if(a==='skill'){tone(3900,250,.43,.46,'wind');tone(weapon==='spear'?1280:880,360,.28,.08,'triangle')}
     if(a==='ultimate'){tone(150,39,.65,.4,'triangle');tone(5200,180,.7,.65,'wind')}
     if(a==='jump')tone(245,720,.23,.12)
     if(a==='hit'){tone(170,55,.22,.34,'triangle');tone(7300,1400,.29,.37,'wind')}

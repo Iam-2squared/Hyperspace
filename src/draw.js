@@ -1,4 +1,4 @@
-import {clamp,CELL,moves,distance} from './battle.js'
+import {clamp,CELL,moveFor,ultimate,distance,shotX} from './battle.js'
 const INK='#0c0d0f',GOLD='#ffcd11',TAU=Math.PI*2
 const sin=Math.sin,cos=Math.cos
 const labelFont='system-ui,"Hiragino Kaku Gothic ProN",Meiryo,sans-serif'
@@ -6,7 +6,7 @@ export function renderer(canvas){
   const c=canvas.getContext('2d',{alpha:false})
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
   let w=0,h=0,zoom=1,dpr,centerX=0,centerY=0,targets=[],shake=0,shakeAt=0
-  let last=0,camera=null
+  let last=0,camera=null,lead=0,scale=1
   function disk(x,y,r,color){
     c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,TAU);c.fill()
   }
@@ -46,7 +46,7 @@ export function renderer(canvas){
       const y=Math.round((centerY-i*step)*dpr)/dpr
       c.fillStyle=i%5===0?'#cdd3d8':'#e5e9ed'
       c.fillRect(0,y-.5,w,i%5===0?1.2:.85)
-      if(i%5===0&&centerX>0&&centerX<w){
+      if(i%5===0&&y>27&&centerX>0&&centerX<w){
         stroke(axis,1.35,centerX-4,y,centerX+4,y)
         text(String(i),centerX-14,y,10,axis,3)
       }
@@ -73,6 +73,96 @@ export function renderer(canvas){
     disk(0,0,4.1,INK)
     c.restore()
   }
+  function dagger(x,y,a,power){
+    c.save();c.translate(x,y);c.rotate(a)
+    stroke(INK,5,-10,0,6,0)
+    poly(INK,2,-4,22,-4,39,-10,32,0,23,4,2,4)
+    poly(power?GOLD:'#fff',6,-1.6,22,-1.6,33,-6,26,.5,22,1.4,6,1.4)
+    stroke(INK,4,4,-7,4,7);stroke(GOLD,1.7,4,-5,4,5)
+    c.restore()
+  }
+  function spear(x,y,a,power){
+    c.save();c.translate(x,y);c.rotate(a)
+    stroke(INK,5,-53,0,78,0)
+    stroke('#fff',1,-48,-1,57,-1)
+    stroke(INK,8,-52,0,-48,0)
+    poly(INK,59,0,78,-8.5,106,0,78,8.5)
+    poly(power?GOLD:'#fff',66,0,78,-5.2,97,0,78,5.2)
+    stroke(INK,1.6,66,0,98,0)
+    poly(INK,63,0,53,11,30,13,44,5,36,2)
+    poly(GOLD,60,1,52,9,37,11,48,5,42,3)
+    stroke(INK,7,58,0,63,0);stroke(GOLD,3,60,0,61,0)
+    c.restore()
+  }
+  function arrow(x,y,power){
+    stroke(INK,power?5:3,x-55,y,x+3,y)
+    poly(INK,x-9,y-7,x+13,y,x-9,y+7,x-5,y)
+    poly(INK,x-42,y,x-51,y-6,x-61,y-6,x-55,y,x-61,y+6,x-51,y+6)
+    if(power){
+      stroke(GOLD,2,x-52,y,x+3,y)
+      poly(GOLD,x-6,y-4,x+6,y,x-6,y+4,x-3,y)
+    }
+  }
+  function bow(x,y,draw,power){
+    c.save();c.translate(x,y)
+    stroke(INK,2,-6,-33,-7-draw*20,0,-6,33)
+    const limb=()=>{
+      c.beginPath();c.moveTo(-8,-34)
+      c.bezierCurveTo(-8,-24,11,-27,9,0)
+      c.bezierCurveTo(11,27,-8,24,-8,34)
+    }
+    c.strokeStyle=INK;c.lineWidth=5.2;limb();c.stroke()
+    c.strokeStyle=GOLD;c.lineWidth=1.5;limb();c.stroke()
+    stroke(INK,7,9,-5,9,5)
+    if(draw>.52)arrow(48-draw*20,0,power)
+    c.restore()
+  }
+  function projectile(s,t){
+    if(t<s.t||t>=s.end)return
+    const delta=s.correction
+    const x=shotX(s,t)+(delta?delta.x*(1-clamp((t-delta.t)/140)):0)
+    if(Math.abs(centerX+x*zoom-w*.5)>w*.5+200*zoom)return
+    const d=Math.abs(x-s.x),power=s.kind==='skill'
+    c.save();c.translate(x,-s.y-39);c.scale(s.face,1)
+    c.globalAlpha=clamp((s.end-t)/48)
+    const trail=Math.min(d,power?174:96)
+    if(power){
+      // Flat ink contours and a broken gold ribbon make the direction legible.
+      poly('#ffd02466',14,0,-trail*.63,-12,-trail*.32,-4,-trail,0,-trail*.24,7,-trail*.64,12)
+      poly(GOLD,12,0,-trail*.95,-4,-trail*.6,0,-trail*.77,4)
+      for(let i=0;i<6;i++){
+        const v=(d*.009+i*.217)%1,dy=(i%2?1:-1)*(6+v*18)
+        const bx=-v*trail
+        poly(i%3?GOLD:INK,bx,dy,bx-.31*trail,dy+(i%2?2:-2),bx,dy+2)
+      }
+    }else stroke('#20202074',1.3,-trail,0,0,0)
+    if(s.weapon==='sword'){
+      arc(-13,0,38,-1.45,1.45,8,INK)
+      arc(-13,0,35,-1.35,1.35,5,GOLD)
+      c.save();c.translate(-43,0);c.scale(1.22,1.35);sword(0,0,0,true);c.restore()
+    }else if(s.weapon==='dual'){
+      const a=(t-s.t)*.029
+      for(let i=0;i<2;i++){
+        const b=a+i*Math.PI
+        arc(0,0,36,b,b+2.6,7,INK);arc(0,0,34,b,b+2.4,4,GOLD)
+        dagger(0,0,b,true)
+      }
+      disk(0,0,5,INK);disk(0,0,2.8,GOLD)
+    }else if(s.weapon==='spear'){
+      const dy=sin(d*.055)*8
+      stroke(INK,5,13,0,-26,-14,-47,dy,-60,-6,-109,dy*1.4)
+      stroke(GOLD,2,13,0,-26,-14,-47,dy,-60,-6,-109,dy*1.4)
+      spear(-85,0,0,true)
+    }else{
+      if(power){
+        poly(INK,19,0,-29,-14,-17,0,-29,14)
+        poly(GOLD,13,0,-24,-11,-12,0,-24,11)
+        stroke(GOLD,2,-23,-8,-86,-8);stroke(GOLD,2,-23,8,-86,8)
+      }
+      arrow(0,0,power)
+    }
+    c.restore()
+  }
   function arc(x,y,r,a,b,thick,color){
     c.fillStyle=color;c.beginPath()
     const n=32
@@ -88,9 +178,9 @@ export function renderer(canvas){
   }
   function special(p,t){
     if(p.swing?.kind!=='ultimate')return
-    const u=clamp((t-p.swing.t)/moves.ultimate.duration)
+    const u=clamp((t-p.swing.t)/ultimate.duration)
     if(u>=1)return
-    const r=206*(1-(1-u)**5)
+    const r=ultimate.reach*(1-(1-u)**5)
     c.save();c.translate(p.x,-p.y-38)
     c.globalAlpha=1-u*u
     disk(0,0,r,'#ffce1829')
@@ -116,8 +206,9 @@ export function renderer(canvas){
   }
   function fighter(p,t,self){
     const running=Boolean(p.mx)
-    const phase=t*.017+(p.id.charCodeAt(0)%5),step=sin(phase)
-    const swing=p.swing,kind=swing?.kind,part=swing?clamp((t-swing.t)/moves[kind].duration):1
+    const phase=t*.027+(p.id.charCodeAt(0)%5),step=sin(phase)
+    const swing=p.swing,kind=swing?.kind
+    const part=swing?clamp((t-swing.t)/moveFor(swing.weapon,kind).duration):1
     const striking=part<1,skill=striking&&kind==='skill',finisher=striking&&kind==='ultimate'
     const hit=p.hit?1-clamp((t-p.hit)/235):0
     c.save();c.translate(p.x,-p.y)
@@ -125,11 +216,22 @@ export function renderer(canvas){
       c.save();c.rotate(hit*.15);dummy(p);c.restore();c.restore();return
     }
     const face=striking?swing.face:p.face
+    const weapon=(striking?swing.weapon:p.weapon)||'sword'
+    const burst=p.force?.burst
+    if(burst&&!reduced){
+      const u=clamp((t-p.force.t)/p.force.ms)
+      c.save();c.scale(Math.sign(p.force.x),1);c.globalAlpha=1-u*u
+      for(let i=0;i<7;i++){
+        const y=-8-8*i
+        poly(i%2?INK:GOLD,10,y,-27-(i%4+1)*u*32,y-2,-12,y+3)
+      }
+      c.restore()
+    }
     c.scale(face,1)
     if(!p.hp){c.rotate(-Math.min(Math.PI/2,(t-p.hit)/160));c.globalAlpha=.42}
     if(p.safe>t){disk(0,-37,45,'#ffd82630');arc(0,-37,44,t*.005,t*.005+5,2,'#e4b312')}
     const bob=reduced?0:running?3*Math.abs(cos(phase)):1.55*sin(t*.004)
-    const lean=skill?17:running?9:5
+    const lean=burst?22:skill?15:running?14:5
     const force=striking?Math.sin(part*Math.PI):0
     const hips= -29+bob+force*3,neck=hips-24+(running?3:0)+force*2
     const nx=lean+force*7-hit*12
@@ -139,12 +241,12 @@ export function renderer(canvas){
       for(let i=0;i<7;i++)poly(i%2?INK:GOLD,6,-12-i*6,-64-(i%3)*31,-12-i*6,-15,-10-i*6)
       c.restore()
     }
-    if(p.y>2){
+    if(burst||p.y>2){
       stroke(color,6.8,0,hips,-10,-14,-24,-18)
       stroke(color,6.8,0,hips,19,hips+1,16,-7,21,-6)
     }else if(running&&!skill){
       for(const sign of [-1,1]){
-        const end=step*sign*21,knee=sign*step*10+8,raise=Math.max(0,cos(phase)*sign)*16
+        const end=step*sign*25,knee=sign*step*14+7,raise=Math.max(0,cos(phase)*sign)*20
         stroke(color,6.6,0,hips,knee,-14-raise*.5,end,-2-raise,end+5,-2-raise)
       }
     }else{
@@ -152,50 +254,77 @@ export function renderer(canvas){
       stroke(color,6.8,0,hips,16+force*5,hips*.6,18+force*4,-2,24+force*4,-2)
     }
     stroke(color,8.8,0,hips,nx,neck)
-    stroke(color,5.8,nx,neck+3,nx-16,neck+(running?7:6),nx-22,neck+(striking?6:17))
+    if(weapon==='dual'){
+      const back=sin(Math.PI*part)
+      const bx=nx-23+back*27,by=neck+17-back*10
+      stroke(color,5.8,nx,neck+3,nx-17,neck+6,bx,by)
+      dagger(bx,by,2.83+back*2.5,skill||finisher)
+    }else if(weapon!=='bow'&&weapon!=='spear'){
+      stroke(color,5.8,nx,neck+3,nx-16,neck+(running?7:6),nx-22,neck+(striking?6:17))
+    }
     if(self){
       const wave=reduced?0:sin(t*.014)*3
       c.fillStyle=GOLD;c.strokeStyle=INK;c.lineWidth=1.4
       c.beginPath();c.moveTo(nx,neck)
       c.quadraticCurveTo(-8,neck-9,-17,neck-5)
-      c.lineTo(-30,neck-5+wave);c.lineTo(-24,neck+wave);c.lineTo(-32,neck+3+wave)
+      const reach=burst?70:running?47:32
+      c.lineTo(2-reach,neck-5+wave);c.lineTo(8-reach,neck+wave);c.lineTo(-reach,neck+3+wave)
       c.quadraticCurveTo(-17,neck-1,nx,neck+4);c.closePath();c.fill();c.stroke()
     }
     disk(nx+2,neck-13.5,12,color)
     poly('white',nx+2,neck-11,nx+12,neck-15,nx+10,neck-12,nx+3,neck-9)
     if(self)stroke(GOLD,3.1,nx-4,neck,nx+4,neck+1)
-    // The hand, blade and painted trail share one animated angle.
-    let a=-.93+(running?.27:.028*step),hx=nx+17,hy=neck+12
-    if(striking){
-      const direction=swing.combo===1?-1:1
-      const amount=clamp(part*1.88)
-      const cut=1-(1-amount)**3
-      const finish=clamp((part-.55)/.45)
-      const sweep=finisher?TAU*1.36:skill?1.6:2.55
-      a=(direction*(cut-.5)*sweep)*(1-finish)+a*finish
-      hx=nx+9+14*cos(a);hy=neck+9+14*sin(a)
-      if(part<.76){
-        c.save();c.globalAlpha=clamp(1-part*1.3)
-        const r=skill?102:finisher?93:73
-        const from=a-direction*(skill?1.7:2.25)
-        arc(nx+7,neck+9,r,from,a,skill?17:12,INK)
-        arc(nx+7,neck+9,r-2,from+.1*direction,a,skill?11:7,skill||finisher?GOLD:'white')
-        arc(nx+7,neck+9,r+6,from+.45*direction,a,2.3,INK)
-        c.restore()
+    const power=skill||finisher
+    if(weapon==='bow'){
+      const draw=striking?clamp((part-.12)/.88):1
+      const x=nx+21+(1-draw)*5,y=neck+10
+      stroke(color,6,nx,neck+4,nx-14,y-6,x-7-20*draw,y)
+      stroke(color,6.2,nx,neck+4,nx+12,y+3,x+8,y)
+      bow(x,y,draw,power)
+    }else if(weapon==='spear'){
+      const thrust=striking?sin(Math.PI*Math.sqrt(part)):0
+      const angle=finisher?TAU*part:striking?-.37*(1-thrust)**3:running?-.13:-.38
+      const x=nx+6+thrust*23,y=neck+14
+      stroke(color,6,nx,neck+3,nx-19,y+2,x-21*cos(angle),y-21*sin(angle))
+      stroke(color,6,nx,neck+3,nx+11,y+4,x+8*cos(angle),y+8*sin(angle))
+      if(thrust>.3){
+        poly(GOLD,x+107,y,x+10,y-10*thrust,x+49,y,x+12,y+10*thrust)
+        stroke(INK,1.6,x+27,y+9,x+81,y+5)
       }
+      spear(x,y,angle,power)
+    }else{
+      let a=-.93+(running?.27:.028*step),hx=nx+17,hy=neck+12
+      if(striking){
+        const direction=swing.combo===1?-1:1
+        const cut=1-(1-clamp(part*1.88))**3
+        const finish=clamp((part-.55)/.45)
+        const sweep=finisher?TAU*1.36:skill?1.6:2.55
+        a=(direction*(cut-.5)*sweep)*(1-finish)+a*finish
+        hx=nx+9+14*cos(a);hy=neck+9+14*sin(a)
+        if(part<.85){
+          c.save();c.globalAlpha=clamp(1-part*1.16)
+          const r=weapon==='dual'?56:finisher?93:73
+          const from=a-direction*(skill?1.7:2.25)
+          arc(nx+7,neck+9,r,from,a,skill?17:12,INK)
+          arc(nx+7,neck+9,r-2,from+.1*direction,a,skill?11:7,power?GOLD:'white')
+          arc(nx+7,neck+9,r+6,from+.45*direction,a,2.3,INK)
+          c.restore()
+        }
+      }
+      stroke(color,6.3,nx,neck+4,(nx+hx)*.5-1,hy+5,hx,hy)
+      if(weapon==='dual')dagger(hx,hy,a,power)
+      else sword(hx,hy,a,power)
     }
-    stroke(color,6.3,nx,neck+4,(nx+hx)*.5-1,hy+5,hx,hy)
-    sword(hx,hy,a,skill||finisher)
     c.restore()
   }
   function label(p,t,self,stack){
     if(!p.hp)return
     const dummy=p.id==='dummy'
-    const s=clamp(zoom,.88,1.22),font=13*s
+    const s=clamp(zoom,.84,1.13),font=13*s
     c.font='800 '+font+'px '+labelFont
     const width=Math.min(122*s,c.measureText(p.name).width)
     const x=clamp(centerX+p.x*zoom,width/2+5,w-width/2-5)
-    let y=centerY-(p.y+(dummy?80:95))*zoom
+    let y=centerY-(p.y+(dummy?65:81))*zoom-18*s
     for(const point of stack){
       if(Math.abs(x-point.x)<(width+point.width)*.5+8&&Math.abs(y-point.y)<29*s)y=point.y-29*s
     }
@@ -226,7 +355,7 @@ export function renderer(canvas){
         }
         disk(0,0,7,'#fff');c.restore()
       }
-      text('−'+hit.amount,7,-16-42*k,18,INK)
+      text('−'+hit.amount,7,-16-42*k,Math.max(18,12/zoom),INK)
       if(hit.ko)text('K.O.',0,-62-42*k,25,'#d03a12')
       c.restore()
     }
@@ -241,27 +370,33 @@ export function renderer(canvas){
     c.restore();text(String(Math.ceil(distance(p,me)/CELL)),px,py+16,11)
   }
   return {
-    reset(){camera=null;targets=[];last=0},
+    reset(){camera=null;targets=[];last=lead=0},
+    setZoom(value){scale=value;w=0},
     damage(msg,time){
-      targets.push(...msg.hits.map(h=>({...h,time})))
+      const shown=msg.hits.filter(h=>Math.abs(centerX+h.x*zoom-w*.5)<w*.5+32)
+      if(!shown.length)return false
+      targets.push(...shown.map(h=>({...h,time})))
       shake=msg.action==='ultimate'?9:msg.action==='skill'?5:3;shakeAt=time
+      return true
     },
-    draw(list,t){
+    draw(list,t,shots=[]){
       const me=list[0]
       if(!me)return
       if(w!==innerWidth||h!==innerHeight){
         w=innerWidth;h=innerHeight;dpr=Math.min(devicePixelRatio,2.25)
         canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr)
-        zoom=clamp(Math.min(w/306,h/389),.72,1.72)
+        zoom=clamp(Math.min(w/548,h/620),.54,1.04)*scale
         c.setTransform(dpr,0,0,dpr,0,0)
         c.lineJoin='round';c.lineCap='round'
       }
       const dt=Math.max(0,t-last);last=t
       if(camera===null||Math.abs(camera-me.x)>250)camera=me.x
-      const k=1-Math.exp(-dt*.022)
+      const k=1-Math.exp(-dt*.034)
       camera+=(me.x-camera)*k
       const bounce=reduced?0:shake*(1-clamp((t-shakeAt)/180))
-      centerX=w*.5-camera*zoom+bounce*sin(t*.1)
+      const ahead=reduced?0:me.mx*Math.min(w*.09,68*zoom)
+      lead+=(ahead-lead)*(1-Math.exp(-dt*.009))
+      centerX=w*.5-camera*zoom-lead+bounce*sin(t*.1)
       centerY=Math.round(h*(w<h?.55:.605))
       grid()
       const visible=list.filter(p=>Math.abs(centerX+p.x*zoom-w*.5)<w*.5+240*zoom)
@@ -270,6 +405,7 @@ export function renderer(canvas){
       for(const p of visible)special(p,t)
       for(const p of visible)if(p!==me)fighter(p,t,false)
       fighter(me,t,true)
+      for(const s of shots)projectile(s,t)
       particles(t);c.restore()
       const stack=[]
       for(const p of visible){
