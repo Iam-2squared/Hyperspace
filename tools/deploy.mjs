@@ -9,7 +9,7 @@ const headers = `/*
   Referrer-Policy: no-referrer
   X-Frame-Options: DENY
   Permissions-Policy: camera=(),microphone=(),geolocation=()
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' wss://hyperspace.yosuke-gw.workers.dev; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'
 `
 export async function bundle(db){
   const manifest={},files={}
@@ -24,7 +24,8 @@ export async function bundle(db){
   }
   const metadata={
     main_module:'worker.js',compatibility_date:'2026-12-16',
-    bindings:[{type:'service',name:'KGS_AUTH',service:'kgs01'},{type:'d1',name:'DB',id:db}],
+    bindings:[{type:'service',name:'KGS_AUTH',service:'kgs01'},{type:'d1',name:'DB',id:db},
+      {type:'durable_object_namespace',name:'FLEET',class_name:'Fleet'}],
     keep_bindings:['secret_text'],
     assets:{config:{html_handling:'auto-trailing-slash',_headers:headers,run_worker_first:['/api/*']}},
     observability:{enabled:true,head_sampling_rate:.02,redact_query_string:true,traces:{enabled:true,head_sampling_rate:.01}}
@@ -33,6 +34,10 @@ export async function bundle(db){
 }
 export async function publish(request,account,data){
   const base='/accounts/'+account+'/workers',path=base+'/scripts/hyperspace'
+  const current=await request({method:'GET',path:path+'/settings'})
+  if(!current.result.bindings.some(b=>b.name==='FLEET'&&b.type==='durable_object_namespace')){
+    data.metadata.migrations={new_tag:'fleet-v1',new_sqlite_classes:['Fleet']}
+  }
   const session=await request({method:'POST',path:path+'/assets-upload-session',body:{manifest:data.manifest}})
   const {buckets,jwt}=session.result
   let token=buckets.length?null:jwt

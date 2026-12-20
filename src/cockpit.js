@@ -1,4 +1,4 @@
-import {clamp, HZ} from './flight.js'
+import {worlds,sub} from './universe.js'
 
 // The metal canopy and instrument housings need only be painted on resize.
 // Only the small radar redraws during flight, even on high-DPI phones.
@@ -141,7 +141,7 @@ export function instruments(canvas,scope,stick){
     scope.style.cssText='width:'+2*r+'px;right:'+(cx-r)+'px;bottom:'+(cy-r)+'px'
     screen.setTransform(scope.width/2,0,0,scope.height/2,scope.width/2,scope.height/2)
   }
-  return (f,lens)=>{
+  return (f,peers)=>{
     const ratio=Math.min(devicePixelRatio,2,Math.sqrt(3100000/(innerWidth*innerHeight)))
     if(w!==innerWidth||h!==innerHeight||dpr!==ratio)resize(innerWidth,innerHeight,ratio)
     const g=screen
@@ -150,17 +150,17 @@ export function instruments(canvas,scope,stick){
     for(const v of [-.45,0,.45]){
       g.beginPath();g.moveTo(v,-.9);g.lineTo(v,.9);g.moveTo(-.9,v);g.lineTo(.9,v);g.stroke()
     }
-    g.strokeStyle=Math.abs(f.x)>.94||Math.abs(f.y)>.88?'#ffab55':'#639eae'
-    g.strokeRect(-.89,-.89,1.78,1.78)
-    for(const a of f.obstacles){
-      const left=(a.at-lens.time)/HZ
-      if(left<0 || left>2.4)continue
-      g.fillStyle=left<1?'#ff682c':'#ecad49'
-      g.globalAlpha=clamp(1.6-left*.56,.25,1)
-      g.beginPath();g.arc(a.x*.81,-a.y*.87,a.r*.69,0,Math.PI*2);g.fill()
+    g.strokeStyle='#639eae';g.strokeRect(-.89,-.89,1.78,1.78)
+    function beacon(p,color,r){
+      const [a,,b]=sub(p,f.p)
+      const scale=.8/Math.max(250,Math.hypot(a,b))
+      const x=(a*Math.cos(f.yaw)+b*Math.sin(f.yaw))*scale
+      const y=(b*Math.cos(f.yaw)-a*Math.sin(f.yaw))*scale
+      g.fillStyle=color;g.beginPath();g.arc(x,y,r,0,Math.PI*2);g.fill()
     }
-    g.globalAlpha=1
-    const x=f.x*.81,y=-f.y*.87
+    for(const world of worlds)beacon(world.p,world.id===f.target?'#ffb058':'#66add0',world.id===f.target?.085:.04)
+    for(const peer of peers.values())if(peer.p)beacon(peer.p,'#91ffbb',.06)
+    const x=0,y=0
     g.fillStyle='#bdffff';g.strokeStyle='#032a36';g.lineWidth=.027
     g.beginPath();g.moveTo(x,y-.139);g.lineTo(x+.114,y+.096);g.lineTo(x,y+.048);g.lineTo(x-.114,y+.096);g.closePath();g.fill();g.stroke()
   }

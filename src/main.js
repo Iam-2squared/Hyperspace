@@ -1,40 +1,30 @@
-import { HZ, clamp, command, createFlight, distance, duration, format, milestone, speedAt, step } from './flight.js'
-import { createScene } from './scene.js'
-import { systemIndex,systems } from './sky.js'
-import { software } from './software.js'
-import { instruments } from './cockpit.js'
-import { audioBus } from './audio.js'
+import {createView} from './expedition.js'
+import {colors,worlds,body,len,sub,dist,clamp,look,turn,locate,inRange,pilot,surface} from './universe.js'
+import {instruments} from './cockpit.js'
+import {audioBus} from './audio.js'
+import {chart,km,journal} from './chart.js'
+import {radio} from './radio.js'
 
 const $=id=>document.getElementById(id)
-const audio=audioBus(), dialog=$('modal'), reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
-const metric=km=>format(km).join(' ')
-const keys=new Set()
-let app,player,flight,run,phase='login',dialogType='',playingSound=false
-let steering=null,x=0,y=0,bank=0,elapsed=0,last=performance.now(),impactTime=0
-let slowFrames=0, lastRender=0, locked=false
+const audio=audioBus(),dialog=$('modal'),reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+const keys=new Set(),drawInstruments=instruments($('cockpit'),$('scope'),$('stick'))
+const view=createView($('space'))
+const now=()=>Date.now()+clockDelta
+let s=null,revision=0,clockDelta=0,toastTimer,locked=false,playingSound=false,sequence=Promise.resolve()
+let busy=false,dirty=false,saving=false,lastSave=0,nextSave=0,selection,dye,scan=0,aim=false
+let steering=null,x=0,y=0,drag=null,last=0,lastUi=0,lastMap=0,qualityFrames=0
 const fail=msg=>{$('error').textContent=msg}
-const drawInstruments=instruments($('cockpit'),$('scope'),$('stick'))
-let pilot=true
-function cameraMode(first,save=true){
-  pilot=first
-  document.body.dataset.camera=pilot?'pilot':'chase'
-  $('firstPerson').setAttribute('aria-pressed',String(first))
-  $('thirdPerson').setAttribute('aria-pressed',String(!first))
-  $('instruments').hidden=!first
-  const hint=(first?'三人称':'一人称')+'に切り替え'
-  $('camera').title=hint+' (C)'
-  $('camera').setAttribute('aria-label',hint)
-  if(save){
-    try{localStorage.setItem('hyperspace.view',first?'pilot':'chase')}catch{}
-    audio.tap()
-  }
+function toast(message,length=2800){
+  clearTimeout(toastTimer)
+  $('toast').textContent=message;$('toast').hidden=false
+  toastTimer=setTimeout(()=>$('toast').hidden=true,length)
 }
-try{pilot=localStorage.getItem('hyperspace.view')!=='chase'}catch{}
-cameraMode(pilot,false)
-$('firstPerson').onclick=()=>cameraMode(true)
-$('thirdPerson').onclick=()=>cameraMode(false)
-$('camera').onclick=()=>cameraMode(!pilot)
-
+const fleet=radio(()=>s,(on,status)=>{
+  $('networkState').textContent=status
+  $('online').setAttribute('aria-checked',on)
+  $('network').classList.toggle('active',on)
+})
+const map=chart(()=>s,id=>{selection=id;audio.tap()},now,fleet.peers,faceShip)
 function deviceId(){
   let value
   try{value=localStorage.getItem('hyperspace.device')}catch{}
@@ -48,39 +38,60 @@ async function api(action,body={}){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),13000)
   try{
     const result=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},
-      credentials:'same-origin',cache:'no-store',body:JSON.stringify(body),signal:controller.signal})
+      keepalive:action==="explore",credentials:'same-origin',cache:'no-store',body:JSON.stringify(body),signal:controller.signal})
     const data=await result.json()
-    if(!result.ok)throw Object.assign(new Error(data.error),{status:result.status,expired:data.expired})
+    if(!result.ok)throw Object.assign(new Error(data.error),{status:result.status,expired:data.expired,data})
     return data
   }catch(e){
     if(e.status)throw e
     throw new Error('通信できません。接続を確認してください。')
   }finally{clearTimeout(timer)}
 }
-function view(name){
-  phase=name
-  const game=['flight','impact','paused','result'].includes(name)
-  document.body.dataset.view=game?'flight':name
-  $('top').hidden=$('home').hidden=$('model').hidden=game
-  $('hud').hidden=!['flight','paused'].includes(name)
-  $('login').hidden=name!=='login'
-  $('profile').hidden=$('launch').hidden=name!=='launch'
-  $('flash').style.opacity=0
-  if(!game) {
-    flight=run=null
-    if(dialog.open)dialog.close()
-    audio.engine(0)
-  }
+function cameraMode(on){
+  if(s)s.pilot=on
+  $('instruments').hidden=!on
+  document.body.dataset.camera=on?'pilot':'chase'
+  $('camera').setAttribute('aria-label',on?'三人称に切り替え':'一人称に切り替え')
+  try{localStorage.setItem('hyperspace.view',on?'pilot':'chase')}catch{}
 }
-function home(user) {
-  if(!user?.name)return
-  player=user
-  $('pilot').textContent=user.name
-  $('best').textContent=user.best?metric(user.best):'—'
-  fail('');view('launch')
+function clearInput(){
+  keys.clear();x=y=0;steering=drag=null
+  $('thumb').style.transform=''
+  for(const b of $('engine').children)b.classList.remove('active')
 }
+function endScan(){scan=0;$('sweep').hidden=true}
 function signedOut(msg=''){
-  player=null;view('login');$('pin').value='';reveal(false);fail(msg)
+  fleet.enable(false);clearInput();endScan()
+  aim=busy=dirty=false;s=null;audio.engine(0)
+  if(dialog.open)dialog.close()
+  $('hud').hidden=true;$('pilot').textContent=$('shipName').value=''
+  $('observations').replaceChildren();$('contacts').replaceChildren();$('fleetList').replaceChildren()
+  $('save').textContent=''
+  document.body.dataset.view='login'
+  $('pin').value='';reveal(false);fail(msg)
+}
+function sync(packet){
+  clockDelta=packet.now-Date.now();revision=packet.revision
+}
+function restore(packet){
+  sync(packet)
+  Object.assign(s,packet.state,{speed:0,bank:0,elevation:0})
+  dirty=aim=false;endScan();clearInput()
+  $('save').textContent=''
+}
+async function enter(user){
+  const packet=await api('explore',{op:'open'})
+  s={pilot:false}
+  restore(packet)
+  const name=user.name
+  $('pilot').textContent=name
+  try{s.pilot=localStorage.getItem('hyperspace.view')==='pilot'}catch{}
+  cameraMode(s.pilot)
+  fail('');$('hud').hidden=false;document.body.dataset.view='flight'
+  if(s.route)toast(body(s.target).name+' へ航行中')
+  else if(!Object.keys(s.book).length)toast('近くの星をスキャンして、星図から次の目的地へ',4900)
+  else toast(s.ship+'  ·  航行データを復元しました')
+  updateHud()
 }
 function reveal(show){
   $('pin').type=show?'text':'password'
@@ -90,311 +101,418 @@ function reveal(show){
 $('reveal').onclick=()=>reveal($('pin').type==='password')
 $('login').onsubmit=async e=>{
   e.preventDefault()
-  if(phase!=='login'||locked)return
-  locked=$('submit').disabled=true
-  fail('')
+  if(s||locked)return
+  locked=$('submit').disabled=true;fail('')
   try{
-    const payload={cohortCode:$('cohort').value,attendanceNumber:Number($('number').value),
-      accountPin:$('pin').value,attemptId:deviceId()}
+    const payload={cohortCode:$('cohort').value,attendanceNumber:Number($('number').value),accountPin:$('pin').value,attemptId:deviceId()}
     $('pin').value='';reveal(false)
-    const user=await api('login',payload)
-    home(user);audio.tap()
+    await enter(await api('login',payload));audio.launch()
   }catch(e){fail(e.message)}
   finally{locked=$('submit').disabled=false}
 }
-$('logout').onclick=async()=>{
-  if(locked)return
-  locked=true
-  try{await api('logout');signedOut()}catch(e){fail(e.message)}finally{locked=false}
-}
 function sound(enabled){
   try{
-    audio.enable(enabled)
-    playingSound=enabled
-    $('sound').firstElementChild.firstElementChild.setAttribute('href',enabled?'#speaker':'#muted')
+    audio.enable(enabled);playingSound=enabled
+    $('sound').querySelector('use').setAttribute('href',enabled?'#speaker':'#muted')
     $('sound').setAttribute('aria-label',enabled?'音をオフ':'音をオン')
+    $('speak').setAttribute('aria-checked',enabled)
     audio.tap()
   }catch{fail('この端末では音を再生できません。')}
 }
-$('sound').onclick=()=>sound(!playingSound)
-$('full').hidden=!document.fullscreenEnabled
-$('full').onclick=async()=>{try{
-  if(document.fullscreenElement)await document.exitFullscreen()
-  else await document.documentElement.requestFullscreen()
-}catch{fail('全画面に切り替えられません。')}}
-document.addEventListener('fullscreenchange',()=>$('full').setAttribute('aria-label',document.fullscreenElement?'全画面を解除':'全画面表示'))
-
-function resetControls(){
-  keys.clear();steering=null;x=y=0
-  $('thumb').style.transform=''
+$('sound').onclick=$('speak').onclick=()=>sound(!playingSound)
+$('full').hidden=$('expandView').hidden=!document.fullscreenEnabled
+$('full').onclick=$('expandView').onclick=async()=>{
+  try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}
+  catch{toast('この端末では全画面表示が使えません。')}
 }
-function steer(e){
-  if(!steering||steering.pointer!==e.pointerId)return
-  const dx=e.clientX-steering.x,dy=e.clientY-steering.y
-  const r=Math.max(steering.r,Math.hypot(dx,dy))
-  x=dx/r;y=-dy/r
-  $('thumb').style.transform='translate(calc(-50% + '+x*steering.r+'px),calc(-50% - '+y*steering.r+'px))'
-}
-const hud=$('hud')
-hud.onpointerdown=e=>{
-  if(steering || phase!=='flight'||e.target.closest('button')||e.button!==0)return
-  const r=$('stick').getBoundingClientRect(),cx=r.x+r.width/2,cy=r.y+r.height/2
-  const center=Math.hypot(e.clientX-cx,e.clientY-cy)<=r.width*.57
-  steering={pointer:e.pointerId,x:center?cx:e.clientX,y:center?cy:e.clientY,r:r.width*.315}
-  hud.setPointerCapture(e.pointerId);steer(e);e.preventDefault()
-}
-hud.onpointermove=steer
-hud.onlostpointercapture=hud.onpointerup=hud.onpointercancel=e=>{
-  if(e.pointerId===steering?.pointer)resetControls()
-}
-const controlCodes=['KeyA','KeyD','KeyW','KeyS','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']
-addEventListener('keydown',e=>{
-  if(dialog.open||e.altKey||e.ctrlKey||e.metaKey)return
-  if(e.code==='KeyC'&&!e.repeat&&['launch','flight'].includes(phase)){
-    e.preventDefault();cameraMode(!pilot)
-  }
-  if(phase!=='flight')return
-  if(controlCodes.includes(e.code)){e.preventDefault();keys.add(e.code)}
-  if((e.code==='Escape'||e.code==='KeyP')&&!e.repeat){e.preventDefault();pause()}
+document.addEventListener('fullscreenchange',()=>{
+  const label=document.fullscreenElement?'全画面を解除':'全画面表示'
+  $('full').setAttribute('aria-label',label)
+  $('expandView').lastChild.textContent=label
 })
-addEventListener('keyup',e=>keys.delete(e.code))
-function input(){
-  const down=(a,b)=>+(keys.has(a)||keys.has(b))
-  return command(x+down('ArrowRight','KeyD')-down('ArrowLeft','KeyA'),y+down('ArrowUp','KeyW')-down('ArrowDown','KeyS'))
+
+// Serialize mutations, including manual flight saves racing a course change.
+// Applying an old helm acknowledgement must never rewind the running simulator.
+function command(cmd){
+  const owner=s
+  const write=async()=>{
+    if(!owner||s!==owner)throw Error('ログインしてください。')
+    try{
+      const packet=await api('explore',{...cmd,revision})
+      if(s!==owner)return
+      sync(packet)
+      if(cmd.op==='outfit')Object.assign(s,{ship:packet.state.ship,color:packet.state.color})
+      if(cmd.op==='scan')s.book=packet.state.book
+      if(cmd.op==='course')restore(packet)
+      $('save').textContent=''
+    }catch(e){
+      if(owner===s){
+        if(e.status===401)signedOut(e.message)
+        else if(e.status===409&&e.data?.state){
+          restore(e.data);if(dialog.open)dialog.close();toast(e.message)
+        }
+      }
+      throw e
+    }
+  }
+  const task=sequence.then(write,write)
+  sequence=task.catch(()=>{})
+  return task
 }
-function panel(type,tag,title,action){
-  dialogType=type
-  $('tag').lastElementChild.textContent=tag
-  $('dialogTitle').textContent=title
-  $('guide').hidden=type!=='help'
-  $('score').hidden=type!=='result'
-  $('ranking').hidden=!['result','ranks'].includes(type)
-  $('dismiss').hidden=type==='result'
-  $('exit').hidden=!['result','pause'].includes(type)
-  $('accept').textContent=action
-  $('accept').disabled=$('exit').disabled=false
+async function flush(){
+  if(!s||!dirty||s.route)return sequence
+  dirty=false;saving=true;lastSave=performance.now()
+  const owner=s
+  try{
+    await command({op:'helm',p:[...s.p],yaw:s.yaw,pitch:s.pitch,target:s.target})
+  }catch(e){
+    if(s===owner&&e.status!==409){
+      dirty=true;nextSave=performance.now()+6000
+      $('save').textContent='位置を再保存します'
+    }
+    throw e
+  }finally{saving=false}
+}
+const saveSoon=()=>flush().catch(()=>{})
+async function operation(task){
+  if(busy||!s)return
+  busy=true;clearInput();$('note').textContent=''
+  for(const id of ['go','aim','apply','logout','action'])$(id).disabled=true
+  try{
+    await flush()
+    if(s)await task()
+  }catch(e){
+    if(dialog.open)$('note').textContent=e.message
+    else if(s)toast(e.message)
+  }finally{
+    busy=false
+    for(const id of ['go','aim','apply','logout','action'])$(id).disabled=false
+  }
+}
+$('logout').onclick=()=>operation(async()=>{await api('logout');signedOut()})
+function menu(pane,id){
+  if(!s||busy)return
+  clearInput();endScan();s.speed=0;audio.tap();saveSoon()
+  const count=Object.keys(s.book).length
+  const [label,title]={
+    map:['Solis  /  01','ソリス星系'],book:['Survey log  /  '+count+' of '+worlds.length,'航海日誌'],
+    settings:['AV–07   /   '+s.ship,'機体・設定'],guide:['Flight controls','操縦ガイド']
+  }[pane]
+  $('eyebrow').textContent=label;$('title').textContent=title;$('note').textContent=''
+  dialog.dataset.pane=pane
+  for(const p of ['map','book','settings','guide'])$(p+'Pane').hidden=pane!==p
   if(!dialog.open)dialog.showModal()
   dialog.scrollTop=0
+  if(pane==='map'){selection=id||s.target;map.pick(selection)}
+  if(pane==='book')journal(s,id,target=>menu('map',target))
+  if(pane==='settings'){$('shipName').value=s.ship;paint(s.color)}
 }
-function engineLevel(){
-  const {sector,time}=flight
-  return time>=duration(sector)?1.85:1+(speedAt(sector,time)-1)*.28
+function dismiss(){if(!busy){dialog.close();audio.tap();clearInput()}}
+$('dismiss').onclick=$('back').onclick=dismiss
+dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault()})
+dialog.addEventListener('click',e=>{
+  const r=dialog.getBoundingClientRect()
+  if(e.target===dialog&&(e.clientX<r.left||e.clientY<r.top||e.clientX>r.right||e.clientY>r.bottom))dismiss()
+})
+$('atlas').onclick=$('destination').onclick=()=>menu('map')
+$('settings').onclick=$('network').onclick=()=>menu('settings')
+$('guide').onclick=()=>menu('guide')
+$('book').onclick=()=>menu('book')
+$('camera').onclick=()=>{cameraMode(!s.pilot);audio.tap()}
+$('online').onclick=()=>{
+  fleet.enable(!fleet.active);audio.tap()
+  $('note').textContent=fleet.active?'同じ星系の探査船と位置を共有します。':'共有を終了しました。'
 }
-function dismiss(){
-  if(dialogType==='result')return
-  dialog.close()
-  if(phase==='paused') {
-    resetControls();view('flight');last=performance.now();audio.engine(engineLevel())
+$('nextMap').onclick=()=>menu('map',nextWorld().id)
+function nextWorld(){
+  return worlds.filter(w=>!s.book[w.id]).sort((a,b)=>dist(s.p,a.p)-dist(s.p,b.p))[0]||body(s.target)
+}
+function paint(i){
+  dye=i
+  for(const [j,button] of [...$('colors').children].entries()){
+    button.setAttribute('aria-pressed',i===j)
+    button.firstElementChild.style.visibility=i===j?'visible':'hidden'
   }
 }
-$('dismiss').onclick=dismiss
-dialog.oncancel=e=>{e.preventDefault();dismiss()}
-$('accept').onclick=()=>dialogType==='result'?start():dismiss()
-$('exit').onclick=()=>{if(!locked)home(player)}
-$('helpBtn').onclick=()=>panel('help','FLIGHT MANUAL','遊び方','閉じる')
-function pause(){
-  if(phase!=='flight')return
-  resetControls()
-  view('paused')
-  audio.engine(0)
-  panel('pause','FLIGHT PAUSED','一時停止','再開')
+colors.forEach((hex,i)=>{
+  const b=document.createElement('button');b.type='button'
+  b.setAttribute('aria-label',['オレンジ','シアン','ゴールド','ミント','バイオレット','ホワイト'][i])
+  b.style.backgroundColor=hex
+  b.innerHTML='<svg><use href="#tick"/></svg>'
+  b.onclick=()=>paint(i);$('colors').append(b)
+})
+$('paint').onsubmit=e=>{
+  e.preventDefault()
+  operation(async()=>{
+    await command({op:'outfit',ship:$('shipName').value.trim(),color:dye})
+    audio.tap();dialog.close();toast(s.ship+'  ·  機体を更新しました')
+  })
 }
-$('pause').onclick=pause
-addEventListener('blur',pause)
-document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()})
+function takeOver(){
+  aim=false
+  if(s.route){
+    s.route=null;s.speed=0;dirty=true
+    toast('手動操縦に切り替えました',1500);saveSoon()
+  }
+  endScan()
+}
+function orient(id){
+  takeOver();s.speed=0;s.target=id;dirty=aim=true
+  if(dialog.open)dialog.close()
+  audio.tap()
+}
+function faceShip(id){
+  const peer=fleet.peers.get(id)
+  if(busy||!peer?.p)return
+  takeOver();s.speed=0;aim=id;dialog.close();audio.tap()
+  toast(peer.name+' の方向へ旋回します',1800)
+}
+$('aim').onclick=()=>orient(selection)
+$('focus').onclick=()=>orient(s.target)
+function course(id){
+  operation(async()=>{
+    await command({op:'course',id})
+    dialog.close();audio.warp();toast(body(id).name+' へ出航  ·  閉じても航行は続きます')
+  })
+}
+function startScan(id){
+  if(!s||scan||busy||s.route||!inRange(s.p,body(id)))return
+  if(dialog.open)dialog.close()
+  if(s.target!==id)dirty=true
+  s.target=id;aim=false;s.speed=0;scan=now();audio.tap()
+  $('sweep').hidden=false;$('toast').hidden=true;clearInput()
+}
+async function completeScan(){
+  const id=s.target,owner=s
+  endScan()
+  await operation(async()=>{
+    await command({op:'scan',id});audio.launch()
+  })
+  if(s===owner&&s.book[id])menu('book',id)
+}
+$('go').onclick=()=>{
+  const act=$('go').dataset.act
+  if(act==='resume')dismiss()
+  if(act==='log')menu('book',selection)
+  if(act==='course')course(selection)
+  if(act==='scan')startScan(selection)
+}
+$('action').onclick=()=>{
+  if(!s||busy)return
+  if(scan)endScan()
+  else if(s.route)takeOver()
+  else if(!inRange(s.p,body(s.target)))course(s.target)
+  else if(s.book[s.target])menu('map',nextWorld().id)
+  else startScan(s.target)
+}
 
-function showBoard(data){
-  $('rows').replaceChildren()
-  const mine=data.board.find(r=>r.mine)
-  if(mine)player.best=mine.best
-  const list=data.board.slice(0,10)
-  if(mine?.rank>10)list.push(mine)
-  for(const item of list){
-    const row=document.createElement('div')
-    row.className='rankRow'+(item.mine?' mine':'')
-    for(const [value,tag] of [[String(item.rank).padStart(2,'0'),'b'],[item.name,'span'],[metric(item.best),'b']]){
-      const label=document.createElement(tag)
-      label.textContent=value;row.append(label)
+const flying=()=>s&&!busy&&!dialog.open
+function stick(e){
+  const r=$('stick').getBoundingClientRect()
+  let dx=(e.clientX-r.x-r.width/2)/(r.width*.36),dy=(e.clientY-r.y-r.height/2)/(r.height*.36)
+  const radius=Math.max(1,Math.hypot(dx,dy));x=dx/radius;y=-dy/radius
+  $('thumb').style.transform='translate(-50%,-50%) translate('+x*r.width*.31+'px,'+-y*r.height*.31+'px)'
+}
+$('stick').onpointerdown=e=>{
+  if(!flying()||steering!==null)return
+  takeOver();steering=e.pointerId;$('stick').setPointerCapture(steering);stick(e)
+}
+$('stick').onpointermove=e=>{if(steering===e.pointerId)stick(e)}
+$('stick').onlostpointercapture=e=>{if(steering===e.pointerId){steering=null;x=y=0;$('thumb').style.transform=''}}
+$('space').onpointerdown=e=>{
+  if(!flying()||drag)return
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false}
+  $('space').setPointerCapture(e.pointerId)
+}
+$('space').onpointermove=e=>{
+  if(!flying()||drag?.id!==e.pointerId)return
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y
+  if(!drag.moved&&Math.hypot(dx,dy)<4)return
+  takeOver();drag.moved=true
+  const k=2.5/Math.min(innerWidth,innerHeight)
+  s.yaw=turn(0,s.yaw+dx*k,1);s.pitch=clamp(s.pitch-dy*k,-1.55,1.55)
+  s.bank=clamp(dx/12,-1,1)
+  drag.x=e.clientX;drag.y=e.clientY;dirty=true
+}
+$('space').onpointerup=e=>{
+  if(!flying()||drag?.id!==e.pointerId||drag.moved)return
+  let best=Infinity,selected
+  for(const w of worlds){
+    const {x,y,z}=view.project(w.p)
+    if(z<.02)continue
+    const r=Math.max(17,innerHeight*(innerWidth/innerHeight<.94?.67:.94)*w.r/z)
+    if(Math.hypot(x-e.clientX,y-e.clientY)<r&&z<best){selected=w.id;best=z}
+  }
+  if(selected)menu('map',selected)
+}
+$('space').onlostpointercapture=()=>{drag=null}
+for(const [id,key] of [['warp','boost'],['thrust','up'],['reverse','back']]){
+  const b=$(id)
+  b.onpointerdown=e=>{
+    if(!flying())return
+    takeOver();b.setPointerCapture(e.pointerId);b.classList.add('active');keys.add(key)
+  }
+  b.onlostpointercapture=()=>{keys.delete(key);b.classList.remove('active')}
+  b.oncontextmenu=e=>e.preventDefault()
+}
+const flyKeys=['w','s','a','d','arrowleft','arrowright','arrowup','arrowdown','shift']
+document.addEventListener('keydown',e=>{
+  if(!flying()||e.ctrlKey||e.metaKey||e.altKey)return
+  const key=e.key.toLowerCase()
+  if(![...flyKeys,'m','j','c','escape',' ','f'].includes(key))return
+  e.preventDefault();if(e.repeat)return
+  if(flyKeys.includes(key)){takeOver();keys.add(key);return}
+  if(key==='m')menu('map')
+  if(key==='j')menu('book')
+  if(key==='c')$('camera').click()
+  if(key==='escape')menu('settings')
+  if(key===' ')$('action').click()
+  if(key==='f')orient(s.target)
+})
+document.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()))
+function freeze(){
+  clearInput();audio.engine(0)
+  if(s&&!s.route){s.speed=0;saveSoon()}
+}
+window.addEventListener('blur',freeze)
+window.addEventListener('pagehide',freeze)
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)freeze()
+  else{last=0;lastUi=0}
+})
+const pressed=(...args)=>Number(args.some(key=>keys.has(key)))
+let hit=0
+function step(dt,t){
+  const clock=now()
+  if(s.route){
+    const position=locate(s.route,clock)
+    const bank=clamp(turn(s.yaw,position.yaw,1)-s.yaw,-.24,.24)
+    Object.assign(s,position)
+    s.bank+=(bank*2-s.bank)*dt*5
+    if(position.done){
+      s.route=null;s.speed=0;audio.tap();toast(body(s.target).name+' に到着しました。')
     }
-    $('rows').append(row)
-  }
-  $('status').textContent=mine?'あなたの順位　'+mine.rank+'位':list.length?'':'まだ記録がありません。'
-  $('refresh').hidden=true
-  const row=$('rows').querySelector('.mine')
-  if(row)$('rows').scrollTop=Math.max(0,row.offsetTop-$('rows').offsetTop-45)
-}
-function loading(msg){
-  $('refresh').hidden=true
-  $('status').textContent=msg
-  $('rows').replaceChildren()
-}
-async function ranks(){
-  panel('ranks','LEADERBOARD','ランキング','閉じる')
-  loading('読み込み中…')
-  try{
-    const data=await api('ranking')
-    if(dialog.open && dialogType==='ranks')showBoard(data)
-  }catch(e){
-    if(e.status===401)return signedOut(e.message)
-    $('status').textContent=e.message
-    $('refresh').hidden=false;$('refresh').textContent='もう一度読み込む'
-  }
-}
-$('ranks').onclick=ranks
-
-async function start(){
-  if(!player||locked||!['launch','result'].includes(phase))return
-  if(!app){fail('3D表示を準備できません。ブラウザのWebGLを有効にしてください。');return}
-  locked=$('start').disabled=$('accept').disabled=$('exit').disabled=true
-  fail('');audio.tap()
-  try{
-    const data=await api('start',{physics:2})
-    if(dialog.open)dialog.close()
-    player.name=data.name
-    flight=createFlight(data.seed)
-    run={id:data.flight,keys:[],queue:[],running:false,record:null,best:player.best}
-    resetControls();bank=0
-    view('flight');audio.launch();audio.engine(1)
-    render(0)
-    last=performance.now()
-    if(document.hidden)pause()
-  }catch(e){
-    if(e.status===401)signedOut(e.message)
-    else if(dialog.open)$('status').textContent=e.message
-    else fail(e.message)
-  }finally{locked=$('start').disabled=$('accept').disabled=$('exit').disabled=false}
-}
-$('start').onclick=start
-function queueLeg(sector,pass){
-  run.queue.push({action:pass?'split':'finish',data:{sector,flight:run.id,commands:btoa(String.fromCharCode(...run.keys))}})
-  run.keys=[]
-  flush(run)
-}
-async function flush(task) {
-  if(task!==run||task.running)return
-  task.running=true;task.error=null
-  while(task.queue.length && task===run) {
-    const q=task.queue[0]
-    try{
-      const data=await api(q.action,q.data)
-      if(q.action==='finish')task.record=data
-      task.queue.shift()
-    }catch(e){
-      if(e.status===401 && task===run){signedOut(e.message);return}
-      task.error=e
-      break
+  }else if(scan){
+    if(clock-scan>=2200)completeScan()
+  }else if(!busy&&!dialog.open){
+    const h=clamp(x+pressed('arrowright','d')-pressed('arrowleft','a'),-1,1)
+    const v=clamp(y+pressed('arrowup')-pressed('arrowdown'),-1,1)
+    const thrust=pressed('shift','boost')?2:pressed('w','up')-pressed('s','back')
+    s.bank+=(h-s.bank)*(1-Math.exp(-dt*7))
+    s.elevation+=(v-s.elevation)*(1-Math.exp(-dt*7))
+    if(aim){
+      const goal=aim===true?body(s.target).p:fleet.peers.get(aim)?.p
+      if(!goal||dist(goal,s.p)<.001){aim=false;return}
+      const [a,b]=look(sub(goal,s.p)),k=1-Math.exp(-dt*7)
+      s.yaw=turn(0,turn(s.yaw,a,k),1);s.pitch=clamp(turn(s.pitch,b,k),-1.55,1.55)
+      if(Math.abs(turn(s.yaw,a,1)-s.yaw)<.005&&Math.abs(s.pitch-b)<.023)aim=false
+      dirty=true
+    }else if(thrust||s.speed||h||v){
+      if(!pilot(s,dt,h,v,thrust)&&t-hit>2200){
+        toast(len(s.p)>4300?'星系の端です。星図から帰還できます。':'安全距離を保つため停止しました',1400);hit=t
+      }
+      dirty=true
     }
+    if(dirty&&!saving&&t>nextSave&&t-lastSave>((thrust||h||v||drag||s.speed||aim)?14000:1800))saveSoon()
   }
-  task.running=false
-  if(phase==='result' && task===run)resultBoard()
+  fleet.step(dt)
 }
-function resultBoard(){
-  const ready=!!(run.record||run.error)
-  $('accept').disabled=$('exit').disabled=!ready
-  if(run.record) {
-    showBoard(run.record)
-    $('badge').textContent=player.best>run.best?'自己ベスト更新':''
-  } else if(run.error) {
-    $('status').textContent='未保存　'+run.error.message
-    $('refresh').hidden=false;$('refresh').textContent='再送信'
-  } else loading('飛行記録を照合中…')
+function actionText(name,icon){
+  if($('action').lastElementChild.textContent===name)return
+  $('action').lastElementChild.textContent=name
+  $('action').querySelector('use').setAttribute('href','#'+icon)
 }
-$('refresh').onclick=()=>{
-  if(dialogType==='ranks')ranks()
-  else {flush(run);resultBoard()}
-}
-addEventListener('online',()=>{if(run?.error)flush(run)})
-function gameOver(){
-  view('result')
-  panel('result','FLIGHT OVER','飛行距離','もう一度飛ぶ')
-  $('result').textContent=metric(distance(flight))
-  $('badge').textContent=''
-  resultBoard()
-}
-function tick(){
-  const sector=flight.sector,key=input()
-  run.keys.push(key)
-  step(flight,key)
-  if(flight.time===duration(sector)){audio.warp();audio.engine(1.85)}
-  else if(flight.time%6===0 && flight.time<duration(flight.sector))audio.engine(engineLevel())
-  if(flight.sector!==sector)queueLeg(sector,true)
-  if(flight.dead){
-    resetControls()
-    audio.engine(0);audio.impact()
-    view('impact');impactTime=0
-    queueLeg(sector,false)
+function updateHud(){
+  const w=body(s.target),near=inRange(s.p,w),clock=now()
+  $('class').textContent=w.type+' · '+(s.book[w.id]?'観測済':'未観測')
+  $('world').textContent=w.name
+  $('distance').textContent=km(surface(s.p,w))
+  $('speed').textContent=Math.round(s.speed*100).toLocaleString('en-US')
+  let fraction=Math.abs(s.speed)/104,label
+  if(scan){
+    fraction=(clock-scan)/2200;label='スキャン中'
+    actionText('中止','close')
+  }else if(s.route){
+    label='自動航行 · '+Math.max(0,Math.ceil((s.route.end-clock)/1000))+'秒'
+    fraction=s.progress||0;actionText('航行を解除','close')
+  }else if(near){
+    label=s.speed?'手動操縦':'観測圏内'
+    if(s.book[w.id])actionText('次の星へ','orbit')
+    else actionText('スキャン','scan')
+  }else{
+    label=Math.abs(s.speed)>36?'ブースト':s.speed?'手動操縦':'停船中'
+    actionText('自動航行','ship')
   }
+  $('mode').textContent=label
+  $('track').firstElementChild.style.width=clamp(fraction*100,0,100)+'%'
 }
-function label(el,text){if(el.textContent!==text)el.textContent=text}
-function render(sub) {
-  if(!app)return
-  const hitting=phase==='impact'||phase==='result'
-  const animation=app.frame(flight,reduced&&!flight?1:elapsed,sub,hitting?impactTime:-1,pilot,reduced)
-  if(!flight||!animation)return
-  if(hitting){
-    $('flash').style.background='#ff7237'
-    $('flash').style.opacity=reduced?0:Math.max(0,.32-1.8*impactTime)
-    return
+const tags=new Map()
+function markers(){
+  const taken=[],seen=new Set(),width=innerWidth,height=innerHeight
+  const hudBottom=Math.max(90,Math.min(185,height*.235))
+  function label(id,text,x,y,world){
+    if(x<44||x>width-44||y<Math.min(125,height*.23)||y>height-hudBottom||taken.some(p=>Math.abs(p.x-x)<95&&Math.abs(p.y-y)<31))return
+    taken.push({x,y});seen.add(id)
+    let tag=tags.get(id)
+    if(!tag||!tag.isConnected){
+      tag=document.createElement(world?'button':'span')
+      tag.className=world?'tag':'tag peer'
+      if(world){
+        tag.append(document.createElement('i'))
+        tag.onclick=()=>menu('map',id)
+      }
+      tag.append(document.createTextNode(text));$('contacts').append(tag);tags.set(id,tag)
+    }
+    tag.style.left=Math.round(x)+'px';tag.style.top=Math.round(y)+'px'
   }
-  const {sector:s,time,tick}=flight, [val,unit]=format(distance(flight))
-  const {wp,speed}=animation
-  if(pilot)drawInstruments(flight,animation)
-  label($('speed'),speed.toFixed(2)+'×')
-  const system=systems[systemIndex(s+(wp>.53?1:0))]
-  label($('sector'),'SECTOR '+String(s+1).padStart(2,'0'))
-  label($('zone'),system[0]);label($('reading'),val);label($('unit'),unit)
-  label($('next'),'次の宙域　'+metric(milestone(s+1)))
-  $('fill').style.transform='scaleX('+Math.min(1,time/duration(s))+')'
-  $('flash').style.background='#c7efff'
-  $('flash').style.opacity=(reduced?.12:.83)*Math.pow(Math.max(0,1-Math.abs(wp-.55)*6),2)
-  const intro=time<63 && s>0, message=$('message')
-  message.style.opacity=(wp>.02&&wp<.5)||intro?1:0
-  label(message.firstElementChild,wp>0?'WARP':system[0])
-  label(message.lastElementChild,wp>0?'CHECKPOINT '+String(s+1).padStart(2,'0'):system[1])
-  $('coach').hidden=tick>100 || s>0 || steering || keys.size>0
-  $('stick').style.opacity=wp>.05?.16:steering?.pointer!==undefined?1:.73
+  for(const [id,peer] of fleet.peers){
+    if(!peer.p)continue
+    const {x,y,z}=view.project(peer.p)
+    if(z>0)label(id,peer.name,x,y-24,false)
+  }
+  for(const w of worlds){
+    const {x,y,z}=view.project(w.p)
+    if(w.id===s.target){
+      const dx=x-width/2,dy=y-height/2,d=Math.hypot(dx,dy)||1
+      $('focus').hidden=aim||!!s.route||d<55
+      if(!$('focus').hidden){
+        const k=Math.min(1,(width*.5-31)/Math.abs(dx),height*.237/Math.abs(dy))
+        $('focus').style.cssText='left:'+(width*.5+k*dx)+'px;top:'+(height*.5+k*dy)+'px;transform:translate(-50%,-50%) rotate('+Math.atan2(dx,-dy)+'rad)'
+      }
+      continue
+    }
+    if(z<=0||Math.hypot(x-width*.5,y-height*.5)<65)continue
+    const size=height*(width/height<.94?.67:.94)*w.r/z
+    label(w.id,w.name,x,y+Math.min(82,size)+19,true)
+  }
+  for(const [id,tag] of tags)if(!seen.has(id)){tag.remove();tags.delete(id)}
 }
-function frame(now){
-  const dt=clamp((now-last)/1000,0,.18)
-  last=now
-  if(document.hidden)return requestAnimationFrame(frame)
-  if(phase==='flight'){
-    elapsed+=dt;bank+=dt*HZ
-    while(bank>=1 && phase==='flight'){bank--;tick()}
-    if(dt>.045 && dt<.18){if(++slowFrames>24){app.soften();slowFrames=0}}
-    else slowFrames=Math.max(0,slowFrames-1)
-    render(bank)
-  }else if(phase==='impact'){
-    impactTime+=dt
-    render(0);if(impactTime>.91)gameOver()
-  }else if((!flight && now-lastRender>(reduced?450:1000/30)) ||
-      (flight && now-lastRender>400)){
-    if(!flight)elapsed+=Math.min(.1,(now-lastRender)/1000)
-    render(0);lastRender=now
-  }
+function frame(t){
   requestAnimationFrame(frame)
+  if(document.hidden)return
+  const interval=t-last
+  if(last&&interval<(dialog.open?78:s?14:reduced?250:32))return
+  const dt=last?Math.min(interval*.001,.14):0
+  last=t
+  if(s){
+    if(interval>63&&!dialog.open){if(++qualityFrames>24){view.soften();qualityFrames=0}}
+    else qualityFrames=Math.max(0,qualityFrames-1)
+    step(dt,t)
+    if(!s)return
+  }
+  const seconds=(now()%86400000)*.001
+  view.frame(s,reduced&&!s?22:seconds,fleet.peers)
+  if(s){
+    if(!dialog.open){
+      markers()
+      if(s.pilot)drawInstruments(s,fleet.peers)
+    }else if(dialog.dataset.pane==='map'&&t-lastMap>150){map.draw();lastMap=t}
+  }
+  if(t-lastUi>85){
+    if(s){updateHud();audio.engine(dialog.open?0:.09+Math.abs(s.speed)/120)}
+    else $('clock').textContent=new Date().toISOString().slice(11,19)+' UTC'
+    lastUi=t
+  }
 }
-async function init(){
-  locked=$('submit').disabled=true
-  const ready=api('session').catch(e=>{if(e.status!==401||e.expired)fail(e.message)})
-  try{
-    const canvas=$('space')
-    try {
-      if(!canvas.getContext('webgl2',{antialias:true,powerPreference:'high-performance'}))throw Error()
-      app=createScene(canvas)
-      render(0)
-    } catch {
-      const fresh=canvas.cloneNode()
-      canvas.replaceWith(fresh)
-      app=software(fresh)
-      render(0)
-    }
-    requestAnimationFrame(frame)
-    canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();pause()})
-    canvas.addEventListener('webglcontextrestored',()=>{app=createScene($('space'));render(0)})
-  } catch {fail('3D表示を準備できません。WebGL 2 対応のブラウザで開いてください。')}
-  const saved=await ready
-  if(saved)home(saved)
-  locked=$('submit').disabled=false
-}
-init()
+requestAnimationFrame(frame)
+api('session').then(enter).catch(e=>{if(e.status!==401)fail(e.message)}).finally(()=>{$('submit').disabled=false})

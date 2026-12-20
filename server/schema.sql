@@ -13,3 +13,11 @@ CREATE TABLE IF NOT EXISTS pilots (
   complete INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ranking ON pilots(best DESC, achieved_at ASC);
+
+-- Exploration is independent of all existing flight records.
+CREATE TABLE IF NOT EXISTS explorers (
+  account TEXT PRIMARY KEY,
+  revision INTEGER NOT NULL DEFAULT 0,
+  updated INTEGER NOT NULL,
+  state TEXT NOT NULL
+);

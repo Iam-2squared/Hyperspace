@@ -1,3 +1,5 @@
+import { explore } from './explorer.js'
+export { Fleet } from './fleet.js'
 import { HZ, WARP, distance, duration, replay } from '../src/flight.js'
 import { replayV1 } from './replay-v1.js'
 
@@ -78,7 +80,7 @@ async function authenticate(req,env,body,action) {
     if(record && record.name!==name) await env.DB.prepare('UPDATE pilots SET name=? WHERE account=?').bind(name,id).run()
     return reply({name,best:record?.best||0},200,login ? sessionHeader(data.token,Math.min(ttl,604800)) : {})
   }
-  return {id,name}
+  return {id,name,until:Math.min(Date.parse(data.expiresAt),Date.now()+10*60000)}
 }
 
 async function ranking(db,id) {
@@ -122,8 +124,19 @@ export default {
   async fetch(req,env) {
     const url=new URL(req.url)
     if(url.pathname==='/api/health' && req.method==='GET')
-      return reply({game:'Hyperspace',version:'1.1.0',configured:!!(env.KGS_AUTH && env.KGS_HYPERSPACE_INTEGRATION_SECRET && env.DB)})
-    const action=/^\/api\/(login|logout|session|ranking|start|split|finish)$/.exec(url.pathname)?.[1]
+      return reply({game:'Hyperspace',version:'2.0.0',configured:!!(env.KGS_AUTH && env.KGS_HYPERSPACE_INTEGRATION_SECRET && env.DB),fleet:!!env.FLEET})
+    if(url.pathname==='/api/fleet'){
+      if(req.method!=='GET'||req.headers.get('Origin')!==url.origin||req.headers.get('Upgrade')?.toLowerCase()!=='websocket')return error('Forbidden',403)
+      try{
+        const who=await authenticate(req,env,{},'fleet')
+        if(who instanceof Response)return who
+        const room=env.FLEET.getByName('solis')
+        return await room.fetch(new Request('https://fleet.internal/join',{headers:{
+          Upgrade:'websocket','X-Crew':encodeURIComponent(JSON.stringify({name:who.name,tag:who.id.slice(-24),until:who.until}))
+        }}))
+      }catch{return error('通信に接続できません。',503)}
+    }
+    const action=/^\/api\/(login|logout|session|explore|ranking|start|split|finish)$/.exec(url.pathname)?.[1]
     if(!action) return error('Not found',404)
     if(req.method!=='POST') return error('POST required',405)
     if(req.headers.get('Origin')!==url.origin || req.headers.get('Content-Type')?.split(';')[0]!=='application/json')
@@ -133,6 +146,7 @@ export default {
       if(!body) return error('Invalid input')
       const who=await authenticate(req,env,body,action)
       if(who instanceof Response) return who
+      if(action==='explore')return await explore(env.DB,who,body,reply,error)
       if(action==='start') {
         if(body.physics!==2)return error('新しいバージョンがあります。ページを再読み込みしてください。',409)
         const seed=crypto.getRandomValues(new Uint32Array(1))[0], flight='v2_'+crypto.randomUUID()

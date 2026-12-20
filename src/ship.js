@@ -48,6 +48,7 @@ export function shipModel(glow) {
   const white=panel(0xe4e5df), gray=panel(0x9aa1a8), dark=panel(0x252e3a), steel=panel(0x535f6b),
     black=panel(0x0a101a,0x384356),red=panel(0xff4821,0xff9e74),gold=panel(0xfbb04e),
     glass=panel(0x10243a,0xd2edff,14,false),light=lit(0xb2f8ff),cyan=lit(0x1bb9ff),amber=lit(0xff4d1f)
+  red.name="livery"
   function add(g,m,x=0,y=0,z=0,rx=0,ry=0,rz=0) {
     if(g.index)g=g.toNonIndexed()
     g.rotateX(rx);g.rotateY(ry);g.rotateZ(rz);g.translate(x,y,z)
@@ -163,7 +164,7 @@ export function shipModel(glow) {
     group.add(mesh)
     list.forEach(g=>g.dispose())
   }
-  return {group,burn(power,time){for(const j of jets){
+  return {group,paint(hex){red.color.set(hex)},burn(power,time){for(const j of jets){
     j.scale.y=power*(1+.08*Math.sin(time*39+j.position.x))
     j.position.z=2.18+j.scale.y*.5
   }}}

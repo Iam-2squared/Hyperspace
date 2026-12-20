@@ -1,3 +1,4 @@
+import {serveFleet} from "./live-local.mjs"
 import http from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
@@ -5,7 +6,7 @@ import worker from '../dist/worker.js'
 import {testEnv} from './mock.mjs'
 const env=testEnv(),port=Number(process.env.PORT||4173)
 const types={'.webp':'image/webp','.js':'text/javascript','.html':'text/html; charset=utf-8','.css':'text/css','.svg':'image/svg+xml','.woff2':'font/woff2','.txt':'text/plain'}
-http.createServer(async(req,res)=>{
+const local=http.createServer(async(req,res)=>{
   if(req.headers.host!=='127.0.0.1:'+port && req.headers.host!=='localhost:'+port) return res.writeHead(403).end()
   const u=new URL(req.url,'http://'+req.headers.host)
   try {
@@ -22,3 +23,4 @@ http.createServer(async(req,res)=>{
     }
   } catch {res.writeHead(404).end()}
 }).listen(port,'127.0.0.1',()=>console.log('Local test accounts only: http://127.0.0.1:'+port))
+serveFleet(local,env,port)
