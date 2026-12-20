@@ -42,7 +42,7 @@ export class Fleet {
     }
     p=p?pose(p,t):createFighter(crypto.randomUUID(),who.name,fighters,t)
     p.name=who.name
-    steer(p,0,0,t)
+    steer(p,0,t)
     ws.serializeAttachment({tag:who.tag,until:who.until,p,last:0,period:t,count:0})
     this.send(ws,{op:'ready',t,id:p.id,players:[p,...fighters],until:who.until})
     const msg=JSON.stringify({op:'update',t,players:[p]})
@@ -69,8 +69,8 @@ export class Fleet {
     }
     if(m.a==='practice'){
       info.target=info.target||users.length||!p.hp?null:
-        {...createFighter('dummy','練習用の的',[],t),x:p.x+p.face*82,y:p.y}
-    }else if(m.a==='move')steer(p,m.x,m.y,t)
+        {...createFighter('dummy','練習用の的',[],t),x:p.x+p.face*82}
+    }else if(m.a==='move')steer(p,m.x,t)
     else{
       ok=begin(p,m.a,others,t)
       if(ok&&m.a!=='jump'){
@@ -101,7 +101,7 @@ export class Fleet {
     const info=ws.deserializeAttachment(),t=Date.now()
     if(info?.p&&!info.replaced){
       const p=pose(info.p,t)
-      steer(p,0,0,t)
+      steer(p,0,t)
       this.recent.set(info.tag,{p,until:t+45000})
       const msg=JSON.stringify({op:'leave',id:p.id,t})
       for(const u of this.peers(ws,t))this.send(u.socket,msg)

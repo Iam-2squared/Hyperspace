@@ -10,13 +10,13 @@ export function world(events){
   const others=t=>Array.from(players.values()).filter(p=>p.id!==me).map(p=>pose(p,t))
   function predict(p,m,t){
     const next=pose(p,t)
-    if(m.a==='move')steer(next,m.x,m.y,t)
+    if(m.a==='move')steer(next,m.x,t)
     else if(m.a!=='practice')begin(next,m.a,others(t),t)
     return next
   }
-  function input(a,x=0,y=0){
+  function input(a,x=0){
     if(!me||!ahead||ws?.readyState!==1)return
-    const m={a,n:++sequence,x,y},t=now()
+    const m={a,n:++sequence,x},t=now()
     pending.push({m,t})
     ahead=predict(ahead,m,t)
     ws.send(JSON.stringify(m))

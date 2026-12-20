@@ -1,11 +1,11 @@
-import {clamp,height,moves,distance} from './battle.js'
+import {clamp,CELL,moves,distance} from './battle.js'
 const INK='#0c0d0f',GOLD='#ffcd11',TAU=Math.PI*2
 const sin=Math.sin,cos=Math.cos
 const labelFont='system-ui,"Hiragino Kaku Gothic ProN",Meiryo,sans-serif'
 export function renderer(canvas){
   const c=canvas.getContext('2d',{alpha:false})
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
-  let w=0,h=0,z=1,dpr,centerX=0,centerY=0,targets=[],shake=0,shakeAt=0
+  let w=0,h=0,zoom=1,dpr,centerX=0,centerY=0,targets=[],shake=0,shakeAt=0
   let last=0,camera=null
   function disk(x,y,r,color){
     c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,TAU);c.fill()
@@ -28,36 +28,38 @@ export function renderer(canvas){
   }
   function grid(){
     c.fillStyle='#fff';c.fillRect(0,0,w,h)
-    const step=32*z
-    const lines=(mid,end,len,vert)=>{
-      for(let i=Math.ceil(-mid/step);i<=(end-mid)/step;i++){
-        const q=Math.round((mid+i*step)*dpr)/dpr
-        const size=i===0?1.8:i%5===0?1.2:.82
-        c.fillStyle=i===0?'#858b94':i%5===0?'#cdd2d9':'#e6e9ed'
-        if(vert)c.fillRect(q-size/2,0,size,len)
-        else c.fillRect(0,q-size/2,len,size)
+    const step=CELL*zoom,axis='#76808a'
+    const start=Math.ceil(-centerX/step),end=Math.floor((w-centerX)/step)
+    // The horizontal axis doubles as the floor. The strip below it belongs
+    // to the controls, not the arena. No negative Y cells or tick labels.
+    for(let i=start;i<=end;i++){
+      const x=Math.round((centerX+i*step)*dpr)/dpr
+      const width=i===0?1.65:i%5===0?1.15:.85
+      c.fillStyle=i===0?'#939aa3':i%5===0?'#cdd3d8':'#e5e9ed'
+      c.fillRect(x-width/2,0,width,centerY)
+      if(i%5===0){
+        stroke(INK,1.5,x,centerY-5,x,centerY)
+        if(x>9&&x<w-28)text(String(i),x,centerY+23,11,axis,2)
       }
     }
-    lines(centerX,w,h,true);lines(centerY,h,w,false)
-    const col='#737c89'
-    if(centerY>0&&centerY<h){
-      for(let i=Math.ceil(-centerX/(5*step));i<=(w-centerX)/(5*step);i++){
-        const x=centerX+5*i*step
-        stroke(col,1.5,x,centerY-4,x,centerY+4)
-        if(i)text(String(i*5),x,centerY+13,10,col,2)
+    for(let i=1;i*step<=centerY;i++){
+      const y=Math.round((centerY-i*step)*dpr)/dpr
+      c.fillStyle=i%5===0?'#cdd3d8':'#e5e9ed'
+      c.fillRect(0,y-.5,w,i%5===0?1.2:.85)
+      if(i%5===0&&centerX>0&&centerX<w){
+        stroke(axis,1.35,centerX-4,y,centerX+4,y)
+        text(String(i),centerX-14,y,10,axis,3)
       }
-      poly(col,w-3,centerY,w-13,centerY-4,w-13,centerY+4)
-      text('X',w-16,centerY-14,12,col,3)
     }
     if(centerX>0&&centerX<w){
-      for(let i=Math.ceil(-centerY/(5*step));i<=(h-centerY)/(5*step);i++){
-        const y=centerY+5*i*step
-        stroke(col,1.5,centerX-4,y,centerX+4,y)
-        text(String(i===0?0:-5*i),centerX-14,y+(i===0?14:0),10,col,2)
-      }
-      poly(col,centerX,3,centerX-4,13,centerX+4,13)
-      text('Y',centerX+14,17,12,col,3)
+      poly(axis,centerX,4,centerX-4,14,centerX+4,14)
+      text('Y',centerX+13,17,12,axis,3)
     }
+    c.fillStyle='#eef0f2';c.fillRect(0,centerY,w,10)
+    for(let x=(centerX%12)-12;x<w+12;x+=12)stroke('#bcc2c8',1.1,x,centerY+10,x+9,centerY+1)
+    c.fillStyle=INK;c.fillRect(0,centerY,w,3)
+    poly(INK,w-2,centerY+1,w-14,centerY-4,w-14,centerY+6)
+    text('X',w-16,centerY+22,12,INK,2)
   }
   function sword(x,y,a,power){
     c.save();c.translate(x,y);c.rotate(a)
@@ -89,7 +91,7 @@ export function renderer(canvas){
     const u=clamp((t-p.swing.t)/moves.ultimate.duration)
     if(u>=1)return
     const r=206*(1-(1-u)**5)
-    c.save();c.translate(p.x,-p.y-30-height(p,t))
+    c.save();c.translate(p.x,-p.y-38)
     c.globalAlpha=1-u*u
     disk(0,0,r,'#ffce1829')
     for(let i=0;i<5;i++){
@@ -113,18 +115,16 @@ export function renderer(canvas){
     if(!p.hp)text('K.O.',0,-40,17)
   }
   function fighter(p,t,self){
-    const lift=height(p,t),running=Boolean(p.mx||p.my)
+    const running=Boolean(p.mx)
     const phase=t*.017+(p.id.charCodeAt(0)%5),step=sin(phase)
     const swing=p.swing,kind=swing?.kind,part=swing?clamp((t-swing.t)/moves[kind].duration):1
     const striking=part<1,skill=striking&&kind==='skill',finisher=striking&&kind==='ultimate'
     const hit=p.hit?1-clamp((t-p.hit)/235):0
     c.save();c.translate(p.x,-p.y)
-    c.fillStyle='#10111525';c.beginPath();c.ellipse(0,0,26-lift*.13,4.3-lift*.022,0,0,TAU);c.fill()
     if(p.id==='dummy'){
       c.save();c.rotate(hit*.15);dummy(p);c.restore();c.restore();return
     }
-    c.translate(0,-lift)
-    const face=striking&&Math.abs(swing.ax)>.15?Math.sign(swing.ax):p.face
+    const face=striking?swing.face:p.face
     c.scale(face,1)
     if(!p.hp){c.rotate(-Math.min(Math.PI/2,(t-p.hit)/160));c.globalAlpha=.42}
     if(p.safe>t){disk(0,-37,45,'#ffd82630');arc(0,-37,44,t*.005,t*.005+5,2,'#e4b312')}
@@ -139,7 +139,7 @@ export function renderer(canvas){
       for(let i=0;i<7;i++)poly(i%2?INK:GOLD,6,-12-i*6,-64-(i%3)*31,-12-i*6,-15,-10-i*6)
       c.restore()
     }
-    if(lift>2){
+    if(p.y>2){
       stroke(color,6.8,0,hips,-10,-14,-24,-18)
       stroke(color,6.8,0,hips,19,hips+1,16,-7,21,-6)
     }else if(running&&!skill){
@@ -167,13 +167,12 @@ export function renderer(canvas){
     // The hand, blade and painted trail share one animated angle.
     let a=-.93+(running?.27:.028*step),hx=nx+17,hy=neck+12
     if(striking){
-      const forward=Math.atan2(-swing.ay,Math.abs(swing.ax))
       const direction=swing.combo===1?-1:1
       const amount=clamp(part*1.88)
       const cut=1-(1-amount)**3
       const finish=clamp((part-.55)/.45)
       const sweep=finisher?TAU*1.36:skill?1.6:2.55
-      a=(forward+direction*(cut-.5)*sweep)*(1-finish)+a*finish
+      a=(direction*(cut-.5)*sweep)*(1-finish)+a*finish
       hx=nx+9+14*cos(a);hy=neck+9+14*sin(a)
       if(part<.76){
         c.save();c.globalAlpha=clamp(1-part*1.3)
@@ -191,13 +190,17 @@ export function renderer(canvas){
   }
   function label(p,t,self,stack){
     if(!p.hp)return
-    const dummy=p.id==='dummy',air=height(p,t)
-    const s=Math.max(.88,z),font=13*s
-    const x=clamp(centerX+p.x*z,38,w-38)
-    let y=centerY-(p.y+air+(dummy?80:95))*z
-    if(x<0||y<0||y>h)return
-    for(const point of stack)if(Math.abs(x-point.x)<76*s&&Math.abs(y-point.y)<29*s)y=point.y-29*s
-    stack.push({x,y})
+    const dummy=p.id==='dummy'
+    const s=clamp(zoom,.88,1.22),font=13*s
+    c.font='800 '+font+'px '+labelFont
+    const width=Math.min(122*s,c.measureText(p.name).width)
+    const x=clamp(centerX+p.x*zoom,width/2+5,w-width/2-5)
+    let y=centerY-(p.y+(dummy?80:95))*zoom
+    for(const point of stack){
+      if(Math.abs(x-point.x)<(width+point.width)*.5+8&&Math.abs(y-point.y)<29*s)y=point.y-29*s
+    }
+    if(y<10)return
+    stack.push({x,y,width})
     if(self){
       poly(INK,x-6*s,y+10*s,x+6*s,y+10*s,x,y+17*s)
       poly(GOLD,x-3.8*s,y+11*s,x+3.8*s,y+11*s,x,y+15*s)
@@ -212,7 +215,7 @@ export function renderer(canvas){
     targets=targets.filter(h=>t-h.time<580)
     for(const hit of targets){
       const k=clamp((t-hit.time)/580)
-      c.save();c.translate(hit.x,-hit.y-38-hit.z)
+      c.save();c.translate(hit.x,-hit.y-38)
       c.globalAlpha=1-k*k
       if(k<.44){
         const r=17+92*k
@@ -229,14 +232,13 @@ export function renderer(canvas){
     }
   }
   function direction(me,p){
-    const x=centerX+p.x*z,y=centerY-(p.y+40)*z
-    if(x>12&&x<w-12&&y>25&&y<h-18)return
-    const dx=x-w*.5,dy=y-h*.5
-    const k=Math.min((w*.5-32)/Math.abs(dx),(h*.5-76)/Math.abs(dy))
-    const px=w*.5+k*dx,py=h*.5+k*dy
-    c.save();c.translate(px,py);c.rotate(Math.atan2(dy,dx))
+    const x=centerX+p.x*zoom
+    if(x>12&&x<w-12)return
+    const side=Math.sign(p.x-me.x),px=side<0?34:w-34
+    const py=centerY-85*zoom
+    c.save();c.translate(px,py);c.scale(side,1)
     poly(INK,12,0,-7,8,-2,0,-7,-8)
-    c.restore();text(String(Math.ceil(distance(p,me)/32)),px,py+16,11)
+    c.restore();text(String(Math.ceil(distance(p,me)/CELL)),px,py+16,11)
   }
   return {
     reset(){camera=null;targets=[];last=0},
@@ -250,26 +252,28 @@ export function renderer(canvas){
       if(w!==innerWidth||h!==innerHeight){
         w=innerWidth;h=innerHeight;dpr=Math.min(devicePixelRatio,2.25)
         canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr)
-        z=clamp(Math.min(w/376,h/450),.76,1.36)
+        zoom=clamp(Math.min(w/306,h/389),.72,1.72)
         c.setTransform(dpr,0,0,dpr,0,0)
         c.lineJoin='round';c.lineCap='round'
       }
       const dt=Math.max(0,t-last);last=t
-      if(!camera||distance(camera,me)>250)camera={x:me.x,y:me.y}
+      if(camera===null||Math.abs(camera-me.x)>250)camera=me.x
       const k=1-Math.exp(-dt*.022)
-      camera.x+=(me.x-camera.x)*k;camera.y+=(me.y-camera.y)*k
+      camera+=(me.x-camera)*k
       const bounce=reduced?0:shake*(1-clamp((t-shakeAt)/180))
-      centerX=w*.5-camera.x*z+bounce*sin(t*.1)
-      centerY=h*(w<h?.444:.56)+camera.y*z+bounce*cos(t*.13)
+      centerX=w*.5-camera*zoom+bounce*sin(t*.1)
+      centerY=Math.round(h*(w<h?.55:.605))
       grid()
-      const visible=list.filter(p=>Math.abs(centerX+p.x*z-w*.5)<w*.5+240*z&&Math.abs(centerY-p.y*z-h*.5)<h*.5+260*z)
-      c.save();c.translate(centerX,centerY);c.scale(z,z)
+      const visible=list.filter(p=>Math.abs(centerX+p.x*zoom-w*.5)<w*.5+240*zoom)
+      c.save();c.beginPath();c.rect(0,0,w,centerY+1);c.clip()
+      c.translate(centerX,centerY);c.scale(zoom,zoom)
       for(const p of visible)special(p,t)
-      for(const p of visible.sort((a,b)=>b.y-a.y))fighter(p,t,p===me)
+      for(const p of visible)if(p!==me)fighter(p,t,false)
+      fighter(me,t,true)
       particles(t);c.restore()
       const stack=[]
-      for(const p of [...visible].sort((a,b)=>a.y-b.y)){
-        if(centerX+p.x*z<0||centerX+p.x*z>w)continue
+      for(const p of visible){
+        if(centerX+p.x*zoom<0||centerX+p.x*zoom>w)continue
         label(p,t,p===me,stack)
       }
       if(list.length>1){

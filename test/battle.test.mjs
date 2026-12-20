@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {RUN,LEAP,STRIDE,CHARGE,SKILL,REVIVE,createFighter,pose,steer,begin,strike,validCommand,distance} from '../src/battle.js'
+import {RUN,LEAP,APEX,STRIDE,CHARGE,SKILL,REVIVE,createFighter,pose,steer,begin,strike,validCommand,distance} from '../src/battle.js'
 import {Fleet} from '../server/fleet.js'
 import worker,{displayName} from '../server/worker.js'
 import {testEnv} from '../tools/mock.mjs'
@@ -11,26 +11,42 @@ function setup(){
   const p=createFighter('1','先手',[],start),q=createFighter('2','後手',[p],start)
   return {p,q}
 }
-test('unit velocity in every direction, negative coordinates and no world edge',()=>{
-  const {p}=setup()
-  p.x=543210987;p.y=-988776655
-  steer(p,1,-1,start)
-  const after=pose(p,start+1000)
-  assert.ok(after.x>p.x&&after.y<p.y)
-  assert.ok(Math.abs(distance(p,after)-RUN)<.000001)
+test('X is unbounded in both directions and the floor is Y=0',()=>{
+  for(const dir of [-1,1]){
+    const {p}=setup()
+    p.x=dir*543210987;p.y=-988776655
+    steer(p,dir,start)
+    const after=pose(p,start+1000)
+    assert.equal(after.x,p.x+dir*RUN)
+    assert.equal(after.y,0)
+    assert.equal(distance(p,after),RUN)
+  }
+})
+test('a shared line of spawns stays grounded even when the first player is jumping',()=>{
+  const {p}=setup(),line=[p]
+  begin(p,'jump',[],start)
+  for(let i=2;i<=20;i++){
+    const next=createFighter(String(i),'剣士',line,start+LEAP/2)
+    assert.equal(next.y,0)
+    assert.ok(line.every(o=>distance(o,next)>58))
+    line.push(next)
+  }
+  assert.ok(line.some(q=>q.x<0)&&line.some(q=>q.x>0))
 })
 test('unrefreshed movement stops, split integration has no drift',()=>{
   const {p}=setup()
-  steer(p,-1,0,start)
+  steer(p,-1,start)
   const end=pose(p,start+20000)
   assert.equal(end.x,-STRIDE*RUN/1000)
   assert.equal(end.mx,0)
   assert.equal(pose(pose(p,start+1000),start+20000).x,end.x)
 })
 test('the server ignores fabricated stats, unknown actions and invalid directions',()=>{
-  for(const m of [{a:'move',x:-9,y:0},{a:'move',x:'1',y:0},{a:'health'},{a:'move',x:NaN,y:0},{a:'constructor'}])
+  for(const m of [{a:'move',x:-9},{a:'move',x:'1'},{a:'health'},{a:'move',x:NaN},{a:'constructor'}])
     assert.equal(validCommand({n:1,...m}),false)
-  assert.equal(validCommand({a:'move',n:1,x:.8,y:.9}),true)
+  assert.equal(validCommand({a:'move',n:1,x:.8,y:.9}),false)
+  assert.equal(validCommand({a:'move',n:1,x:.8,y:-1}),false)
+  assert.equal(validCommand({a:'move',n:1,x:.8}),true)
   assert.equal(validCommand({n:1,a:'attack'}),true)
   assert.equal(validCommand({n:-2,a:'attack'}),false)
 })
@@ -46,20 +62,47 @@ test('three sword cuts form a combo but a tap cannot hit twice',()=>{
   assert.equal(p.swing.combo,2)
   assert.equal(p.goldAt,start+CHARGE-3000)
 })
-test('normal attacks respect range, direction and jump height',()=>{
-  for(const change of [{x:160},{x:-70},{leap:start}]){
+test('normal attacks and skills respect range, direction and jump height',()=>{
+  for(const kind of ['attack','skill'])for(const change of [{x:250},{x:-30},{leap:start}]){
     const {p,q}=setup()
-    steer(p,1,0,start)
-    Object.assign(q,change)
-    assert.ok(begin(p,'attack',[q],start+LEAP/2))
-    assert.equal(strike(p,[q],start+LEAP/2).length,0)
+    const now=start+LEAP/2
+    steer(p,1,start)
+    const attacker=pose(p,now),victim=pose(Object.assign(q,change),now)
+    assert.ok(begin(attacker,kind,[victim],now))
+    assert.equal(strike(attacker,[victim],now).length,0)
   }
 })
-test('jump has a landing time and no infinite re-jump',()=>{
+test('jump height stays nonnegative and lands precisely even after a pause',()=>{
   const {p}=setup()
   assert.ok(begin(p,'jump',[],start))
   assert.ok(!begin(p,'jump',[],start+300))
+  assert.equal(pose(p,start).y,0)
+  for(let i=1;i<LEAP;i++){
+    const h=pose(p,start+i).y
+    assert.ok(h>0&&h<=APEX)
+  }
+  assert.equal(pose(p,start+LEAP/2).y,APEX)
+  assert.equal(pose(p,start+LEAP).y,0)
+  assert.equal(pose(p,start+86400000).y,0)
   assert.ok(begin(p,'jump',[],start+700))
+})
+test('airborne sword dash, knockback, knockout and revival stay on the same XY plane',()=>{
+  const {p,q}=setup(),now=start+LEAP/2
+  begin(p,'jump',[],start);begin(q,'jump',[],start)
+  const a=pose(p,now),b=pose(q,now)
+  b.hp=1
+  assert.ok(begin(a,'skill',[b],now))
+  assert.equal(strike(a,[b],now)[0].ko,true)
+  for(let i=0;i<=REVIVE;i+=10){
+    const y=pose(p,now+i).y
+    assert.equal(pose(a,now+i).y,y)
+    assert.equal(pose(b,now+i).y,y)
+    assert.ok(y>=0)
+  }
+  const alive=pose(b,now+REVIVE)
+  assert.equal(alive.hp,100)
+  assert.equal(alive.y,0)
+  assert.ok(distance(pose(a,now+REVIVE),alive)>58)
 })
 test('skill cooldown and dash are time based and independent from normal hits',()=>{
   const {p,q}=setup()
@@ -105,6 +148,10 @@ test('socket state survives room hibernation and strips account identifiers',()=
   restored.webSocketMessage(a,JSON.stringify({a:'attack',n:1,x:999999,hp:999}))
   assert.equal(b.info.p.hp,88)
   assert.equal(a.info.p.x,0);assert.equal(a.info.p.hp,100)
+  restored.webSocketMessage(a,JSON.stringify({a:'move',n:2,x:1,y:-1}))
+  assert.equal(a.info.p.mx,0)
+  assert.equal(a.info.p.y,0)
+  assert.equal(a.info.last,1)
   assert.equal(JSON.stringify(b.out).includes(user.tag),false)
   const c=socket()
   restored.join(c,user)

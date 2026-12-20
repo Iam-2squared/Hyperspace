@@ -1,10 +1,10 @@
 import {world} from './world.js'
 import {renderer} from './draw.js'
-import {clamp,SKILL,CHARGE} from './battle.js'
+import {clamp,SKILL,CHARGE,CELL,LEAP} from './battle.js'
 import {sfx} from './sound.js'
 const $=id=>document.getElementById(id)
 const audio=sfx(),view=renderer($('field')),menu=$('menu')
-let user=null,locked=false,messageTimer,stick=null,dx=0,dy=0,previous='',sent=0,nextAttack=0
+let user=null,locked=false,messageTimer,stick=null,dx=0,previous='',sent=0,nextAttack=0
 let pendingSkill=0,tapTime=0,held=false,lastHp=-1,lastStatus=0
 const keys=new Set(),touches=new Map()
 const fail=msg=>{$('error').textContent=msg}
@@ -137,7 +137,7 @@ menu.onclick=e=>{
 }
 const enabled=()=>room.me&&!menu.open&&!document.hidden
 function clearInput(sync=true){
-  dx=dy=0;held=false;stick=null;keys.clear();touches.clear()
+  dx=0;held=false;stick=null;keys.clear();touches.clear()
   nextAttack=tapTime=0;clearTimeout(pendingSkill);pendingSkill=0
   $('thumb').style.transform=''
   for(const button of $('actions').children)button.classList.remove('active')
@@ -147,20 +147,17 @@ function clearInput(sync=true){
 const pressed=(...list)=>list.some(k=>keys.has(k))?1:0
 function move(force=false){
   const x=clamp(dx+pressed('d','arrowright')-pressed('a','arrowleft'),-1,1)
-  const y=clamp(dy+pressed('w','arrowup')-pressed('s','arrowdown'),-1,1)
-  const n=performance.now(),ix=Math.round(x*50)/50,iy=Math.round(y*50)/50
-  const key=ix+','+iy,stationary=!ix&&!iy
-  if(key===previous&&(stationary||n-sent<620))return
-  if(!force&&n-sent<72&&!stationary&&previous!=='0,0')return
-  if(!previous&&stationary){previous=key;return}
-  room.input('move',ix,iy);previous=key;sent=n
+  const n=performance.now(),ix=Math.round(x*50)/50
+  if(ix===previous&&(!ix||n-sent<620))return
+  if(!force&&n-sent<72&&ix&&previous&&Math.sign(ix)===Math.sign(previous))return
+  if(previous===''&&!ix){previous=0;return}
+  room.input('move',ix);previous=ix;sent=n
 }
 function drag(e){
-  const r=$('pad').getBoundingClientRect(),reach=r.width*.295
-  const a=(e.clientX-r.left-r.width*.5)/reach,b=(e.clientY-r.top-r.height*.5)/reach
-  const len=Math.hypot(a,b),k=len<.115?0:1/Math.max(1,len)
-  dx=a*k;dy=-b*k
-  $('thumb').style.transform='translate('+dx*reach+'px,'+(-dy*reach)+'px)'
+  const r=$('pad').getBoundingClientRect(),reach=r.width*.275
+  const x=(e.clientX-r.left-r.width*.5)/reach
+  dx=Math.abs(x)<.115?0:clamp(x,-1,1)
+  $('thumb').style.transform='translateX('+dx*reach+'px)'
   move()
 }
 const pad=$('pad')
@@ -171,14 +168,14 @@ pad.onpointerdown=e=>{
 pad.onpointermove=e=>{if(e.pointerId===stick)drag(e)}
 pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>{
   if(e.pointerId!==stick)return
-  stick=null;dx=dy=0;$('thumb').style.transform='';move(true)
+  stick=null;dx=0;$('thumb').style.transform='';move(true)
 }
 function action(a){
   if(!enabled())return
   const t=room.now(),p=room.frames(t)[0]
   if(!p?.hp)return
   if(a==='jump'){
-    if(!p.leap||t-p.leap>=685){room.input(a);audio.play(a)}
+    if(!p.leap||t-p.leap>=LEAP+65){room.input(a);audio.play(a)}
     return
   }
   if(a==='attack'){
@@ -223,11 +220,11 @@ for(const button of $('actions').children){
   }
   button.onclick=e=>{if(e.detail===0&&enabled())action(id)}
 }
-const controls={j:'attack',k:'skill',' ':'jump'}
+const controls={j:'attack',k:'skill',' ':'jump',w:'jump',arrowup:'jump'}
 document.addEventListener('keydown',e=>{
   if(!enabled()||e.metaKey||e.ctrlKey||e.altKey)return
   const k=e.key.toLowerCase()
-  if(!['arrowleft','arrowright','arrowup','arrowdown','w','a','s','d','j','k',' ','escape','e'].includes(k))return
+  if(!['arrowleft','arrowright','arrowup','w','a','d','j','k',' ','escape','e'].includes(k))return
   e.preventDefault()
   if(e.repeat)return
   if(k==='escape'||k==='e'){openMenu(k==='e');return}
@@ -256,7 +253,7 @@ function status(p,t){
     lastHp=p.hp
   }
   if(!p.hp)$('respawn').textContent=Math.ceil((p.revive-t)/1000)+'秒後に復活'
-  $('x').textContent=Math.round(p.x/32);$('y').textContent=Math.round(p.y/32)
+  $('x').textContent=Math.round(p.x/CELL);$('y').textContent=Math.round(p.y/CELL)
   const gold=1-clamp((p.goldAt-t)/CHARGE),cd=1-clamp((p.skillAt-t)/SKILL)
   const skill=$('skill')
   skill.classList.toggle('cooling',cd<1)
