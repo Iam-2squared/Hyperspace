@@ -1,115 +1,106 @@
-// Only the test provider on loopback receives these synthetic credentials.
+// Only our loopback auth adapter accepts the test credentials below.
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {chromium} from 'playwright'
 
-const port=44173
+const port=44173,base='http://127.0.0.1:'+port
 const server=spawn(process.execPath,['tools/local.mjs'],{env:{...process.env,PORT:String(port)},stdio:['ignore','pipe','inherit']})
 let browser
-const errors=[]
-async function launch(n,software){
-  const p=await browser.newPage({viewport:{width:393,height:852},isMobile:true,hasTouch:true})
+const errors=[],traffic=new Map()
+const waitFor=(p,id,value)=>p.waitForFunction(([id,value])=>document.getElementById(id).textContent===value,[id,value],{timeout:6000})
+function observe(p){
+  p.setDefaultTimeout(8500)
   p.on('pageerror',e=>errors.push(e.message))
-  const images=new Set()
-  p.on('response',res=>{
-    if(res.url().endsWith('.webp')){
-      if(res.ok())images.add(new URL(res.url()).pathname)
-      else errors.push('Failed to load '+res.url())
-    }
-  })
-  p.on('console',m=>{if(/THREE.WebGLProgram: Shader Error/.test(m.text()))errors.push(m.text())})
-  if(software)await p.addInitScript(()=>{
-    const original=HTMLCanvasElement.prototype.getContext
-    HTMLCanvasElement.prototype.getContext=function(type,...args){
-      return type==='webgl2'?null:original.call(this,type,...args)
-    }
-  })
-  await p.goto('http://127.0.0.1:'+port)
+  const packets=[]
+  traffic.set(p,packets)
+  p.on('websocket',socket=>socket.on('framereceived',({payload})=>packets.push(JSON.parse(String(payload)))))
+}
+async function join(n){
+  const ctx=await browser.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true})
+  const p=await ctx.newPage()
+  observe(p)
+  await p.goto(base)
   await p.waitForSelector('#submit:enabled')
-  assert.equal(await p.isVisible('#hud'),false)
-  assert.equal(await p.evaluate(()=>!!document.querySelector('#space').getContext('webgl2')),!software)
-  if(software)for(const [width,height] of [[1366,768],[844,390],[568,320],[320,568],[393,852]]){
-    await p.setViewportSize({width,height})
-    const bounds=await p.locator('#submit').boundingBox()
-    assert.ok(bounds.x>=0 && bounds.y>=0 && bounds.x+bounds.width<=width && bounds.y+bounds.height<=height)
-  }
+  assert.equal(await p.isVisible('#arena'),false)
   await p.fill('#number',String(n));await p.fill('#pin','0000');await p.tap('#submit')
-  await p.waitForSelector('#hud')
-  if(software)for(const file of ['scout','nereid','dust','kestrel'])assert.ok(images.has('/'+file+'.webp'),file)
-  else assert.equal(images.size,0)
+  await p.waitForSelector('#arena')
   return p
 }
 try{
-  await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('Dev server unavailable')})])
-  browser=await chromium.launch({executablePath:process.env.CHROME_BIN||undefined,
-    args:['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader']})
-  for(const software of [false,true]){
-    const p=await launch(software?2:1,software)
-    await p.tap('#camera');await p.waitForSelector('#cockpit')
-    assert.equal(await p.getAttribute('#camera','aria-label'),'三人称に切り替え')
-    await p.keyboard.press('c')
-    assert.equal(await p.isVisible('#cockpit'),false)
-    await p.tap('#action')
-    await p.waitForSelector('#observations details[open]')
-    assert.match(await p.textContent('#observations'),/ネレイド/)
-    await p.tap('#nextMap')
-    assert.equal(await p.textContent('#mapName'),'ルマ')
-    if(software)for(const [width,height] of [[1366,768],[844,390],[568,320],[320,568],[393,852]]){
-      await p.setViewportSize({width,height})
-      await p.waitForTimeout(350)
-      const pins=await p.locator('.pinBody').evaluateAll(pins=>pins.map(b=>{
-        const r=b.getBoundingClientRect()
-        return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===b
-      }))
-      assert.ok(pins.length===9 && pins.every(Boolean),width+' x '+height+' inaccessible target')
-    }
-    await p.tap('#go')
-    await p.waitForFunction(()=>document.querySelector('#mode').textContent.startsWith('自動航行'))
-    await p.reload();await p.waitForSelector('#hud')
-    assert.equal(await p.textContent('#world'),'ルマ')
-    await p.waitForFunction(()=>document.querySelector('#mode').textContent==='観測圏内',{timeout:20000})
-    await p.tap('#action');await p.waitForSelector('#bookPane')
-    assert.equal(await p.locator('#observations details').count(),2)
-    await p.tap('#dismiss');await p.tap('#settings')
-    await p.fill('#shipName','こだま7');await p.tap('#colors button:nth-child(3)');await p.tap('#apply')
-    await p.waitForSelector('#modal',{state:'hidden'})
-    await p.reload();await p.tap('#settings')
-    assert.equal(await p.inputValue('#shipName'),'こだま7')
-    assert.equal(await p.getAttribute('#colors button:nth-child(3)','aria-pressed'),'true')
-    await p.tap('#guide');await p.tap('#back')
-    await p.tap('#atlas');await p.tap('[data-id=aurelia]');await p.tap('#go')
-    await p.waitForFunction(()=>document.querySelector('#mode').textContent.startsWith('自動航行'))
-    await p.keyboard.down('w')
-    await p.waitForFunction(()=>document.querySelector('#mode').textContent==='手動操縦')
-    await p.keyboard.up('w')
-    const stick=await p.locator('#stick').boundingBox()
-    const cx=stick.x+stick.width/2,cy=stick.y+stick.height/2
-    const cdp=await p.context().newCDPSession(p)
-    const touch=(type,touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints})
-    await touch('touchStart',[{x:cx,y:cy}]);await touch('touchMove',[{x:cx+42,y:cy-31}])
-    await p.waitForFunction(()=>document.getElementById('thumb').style.transform.length>0)
-    await touch('touchEnd',[])
-    await p.tap('#settings')
-    if(software){
-      let moves=0
-      p.on('websocket',ws=>ws.on('framereceived',e=>{if(String(e.payload).includes('"op":"move"'))moves++}))
-      await p.tap('#online')
-      const q=await launch(3,true);await q.tap('#settings');await q.tap('#online');await q.tap('#dismiss')
-      await p.waitForFunction(()=>document.getElementById('networkState').textContent.includes('2隻'))
-      await q.keyboard.down('w');await q.waitForTimeout(1300);await q.keyboard.up('w')
-      assert.ok(moves>=2)
-      await p.tap('#dismiss');await p.tap('#atlas')
-      await p.tap('#fleetList button')
-      await p.waitForSelector('#modal',{state:'hidden'})
-      await p.tap('#settings')
-      await q.tap('#settings');await q.tap('#online')
-      await p.waitForFunction(()=>document.getElementById('networkState').textContent.includes('1隻'))
-      await q.close();console.log('Live fleet — join, movement, disconnect passed')
-    }
-    await p.tap('#logout');await p.waitForSelector('#login')
-    assert.deepEqual(errors,[])
-    console.log((software?'Canvas':'WebGL')+' — login, views, scan, map, reload in flight, arrival, ship edits, manual override, touch, logout passed')
-    await p.close()
+  await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('Server unavailable')})])
+  browser=await chromium.launch({executablePath:process.env.CHROME_BIN||undefined,args:['--no-sandbox']})
+  const p=await join(1)
+  await waitFor(p,'online','1')
+  await p.tap('#settings');await p.tap('#close');await p.waitForSelector('#menu',{state:'hidden'})
+  await p.tap('#weapon');await p.waitForSelector('#equip');await p.tap('#equip')
+  for(const [width,height] of [[320,568],[568,320],[844,390],[1366,768],[768,1024],[393,852]]){
+    await p.setViewportSize({width,height})
+    await p.waitForTimeout(125)
+    const area=await p.evaluate(()=>['pad','attack','skill','jump','weapon','health','settings'].map(id=>{
+      const el=document.getElementById(id),r=el.getBoundingClientRect()
+      return {id,w:r.width,x:r.x+r.width/2,y:r.y+r.height/2,ok:r.top>=0&&r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight&&el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}
+    }))
+    for(const a of area)assert.ok(a.ok,a.id+' at '+width)
+    const [pad,attack,skill,jump]=area
+    assert.ok(pad.x<skill.x&&skill.x<attack.x&&jump.x<attack.x&&skill.y<attack.y&&attack.y<jump.y)
+    assert.ok(attack.w>skill.w&&attack.w>jump.w)
   }
+  console.log('Mobile and desktop controls: 6 layouts OK')
+  await p.tap('#settings');await p.tap('#practice');await p.waitForTimeout(240)
+  assert.ok(traffic.get(p).some(a=>a.target?.id==='dummy'))
+  const q=await join(2)
+  await waitFor(p,'online','2');await waitFor(q,'online','2')
+  assert.equal(traffic.get(q).find(r=>r.op==='ready').players.length,2)
+  await p.tap('#attack');await waitFor(q,'hp','88')
+  await p.waitForTimeout(410)
+  await p.tap('#skill');await waitFor(q,'hp','64')
+  await p.waitForSelector('#skill.cooling')
+  await p.tap('#skill');await p.waitForSelector('#skill:not(.cooling)')
+  assert.equal(await q.textContent('#hp'),'64')
+  await p.waitForSelector('#skill.charged',{timeout:15000})
+  await p.locator('#skill').dblclick({delay:35})
+  await waitFor(q,'hp','19')
+  assert.equal(await p.locator('#skill.charged').count(),0)
+  assert.equal(traffic.get(q).filter(r=>r.action==='ultimate').length,1)
+  console.log('Shared world, normal hit, skill lockout and double click OK')
+  await p.waitForTimeout(840)
+  await p.keyboard.down('d');await p.waitForTimeout(750);await p.keyboard.up('d')
+  await p.keyboard.press('k')
+  await waitFor(q,'hp','0');await q.waitForSelector('#ko')
+  await waitFor(q,'hp','100')
+  assert.ok(traffic.get(q).some(e=>e.hits?.some(h=>h.ko)))
+  console.log('KO, knockback, respawn and keyboard OK')
+  const cdp=await p.context().newCDPSession(p)
+  const touch=(type,touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints})
+  const center=async(id,n)=>{
+    const r=await p.locator(id).boundingBox()
+    return {x:r.x+r.width/2,y:r.y+r.height/2,id:n}
+  }
+  const a=await center('#pad',1),j=await center('#jump',2)
+  const xy=await p.textContent('#y')
+  await touch('touchStart',[a])
+  a.x-=19;a.y-=39
+  await touch('touchMove',[a])
+  await touch('touchStart',[a,j])
+  await p.waitForTimeout(560)
+  await touch('touchEnd',[])
+  assert.notEqual(xy,await p.textContent('#y'))
+  assert.ok(traffic.get(q).some(r=>r.action==='jump'&&r.players[0].my>0))
+  await p.waitForTimeout(350)
+  const y=await p.textContent('#y')
+  await p.waitForTimeout(350)
+  assert.equal(y,await p.textContent('#y'))
+  console.log('Two simultaneous fingers, move + jump, release OK')
+  await p.tap('#settings');await p.tap('#leave')
+  await waitFor(q,'online','1');await p.waitForSelector('#play')
+  await p.tap('#play');await waitFor(q,'online','2')
+  const tab=await p.context().newPage();observe(tab)
+  await tab.goto(base);await tab.waitForSelector('#arena')
+  await p.waitForSelector('#lobby');await waitFor(tab,'online','2')
+  await tab.tap('#settings');await tab.tap('#leave')
+  await tab.tap('#logout');await tab.waitForSelector('#login')
+  await waitFor(q,'online','1');await q.reload();await q.waitForSelector('#arena')
+  assert.deepEqual(errors,[])
+  console.log('Lobby, rejoin, replacement tab, logout and reload OK')
 }finally{await browser?.close();server.kill()}

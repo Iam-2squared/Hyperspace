@@ -1,3 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 714 50" fill="none" stroke="#f4f9ff" stroke-width="6.8" stroke-linejoin="round">
-<path d="M4 1v48M51 1v48M5 25h46M75 2l25 25 25-25M100 27v22M151 49V5h37q10 0 10 10v2q0 10-10 10h-35M275 5h-49M226 25h43M275 45h-49M303 49V5h36q11 0 11 10v2q0 10-11 10h-34M329 27l22 21M425 5h-36q-10 0-10 10t10 10h26q10 0 10 10t-10 10h-37M454 49V5h36q11 0 11 10v2q0 10-11 10h-34M518 48l29-44 29 44M645 5h-35q-12 0-12 11v18q0 11 12 11h35M712 5h-44M668 25h41M712 45h-44"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 418 146" fill="#101114">
+<defs>
+<path id="s" d="M8 0H52V13H16V22H44L52 30V52L44 60H0V47H36V37H8L0 29V8Z"/>
+<path id="t" d="M0 0H50V14H33V60H17V14H0Z"/>
+<path id="l" d="M0 0H16V46H46V60H0Z"/>
+<path id="e" d="M0 0H47V13H16V23H43V36H16V47H47V60H0Z"/>
+<path id="b" fill-rule="evenodd" d="M0 0H45L53 8V24L46 30L54 36V52L46 60H0ZM16 12V24H37V12ZM16 36V48H38V36Z"/>
+<path id="a" fill-rule="evenodd" d="M15 0H45L60 60H43L41 49H19L17 60H0ZM30 9 22 36H38Z"/>
+<g id="bottom" fill-rule="evenodd"><use href="#b"/><use href="#a" x="60"/><use href="#t" x="116"/><use href="#t" x="173"/><use href="#l" x="231"/><use href="#e" x="284"/></g>
+</defs>
+<g transform="translate(39 3) skewX(-13)">
+<g transform="scale(1.28 1)">
+<use href="#s"/><use href="#t" x="59"/><path d="M116 0H133V60H116Z"/>
+<path d="M149 0H194V14H157V46H194V60H149L141 52V8Z"/>
+<path d="M201 0H217V25L237 0H257L232 29 258 60H237L217 35V60H201Z"/>
+</g>
+<g transform="translate(4 74) scale(1.105 1)" stroke="#101114" stroke-width="9" paint-order="stroke" stroke-linejoin="round">
+<use href="#bottom" transform="translate(3 4)"/>
+<use href="#bottom" fill="#ffda27" stroke-width="6.5"/>
+</g>
+<path d="M337 0H351L343 29H332ZM358 0H366L356 29H350ZM371 0H375L362 29H360Z" fill="#ffc600"/>
+<path d="M329 36H376V60H329Z"/>
+<path d="M335 42H347V49H339V52H347V55H335V47H343V45H335ZM351 42H363L367 45V52L363 55H351ZM355 45V52H361L363 50V47L361 45Z" fill="white" fill-rule="evenodd"/>
+</g>
 </svg>

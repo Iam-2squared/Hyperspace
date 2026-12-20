@@ -2,141 +2,100 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#040912">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>HYPERSPACE — 宇宙探査 | KGS</title>
+<title>STICK BATTLE 2D | 棒人間バトル</title>
 <link rel="icon" href="/mark.svg">
-<link rel="preload" href="/oxanium.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
 </head>
-<body data-view="login">
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
- <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8q3 4 0 8M19 5q6 7 0 14"/></symbol>
- <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6"/></symbol>
- <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></symbol>
- <symbol id="cameraIcon" viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></symbol>
- <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17M14 5l7 7-7 7"/></symbol>
- <symbol id="leave" viewBox="0 0 24 24"><path d="M11 4H4v16h7m-1-8h11m-4-4 4 4-4 4"/></symbol>
- <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+<body>
+<svg class="sprites" aria-hidden="true">
+ <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
  <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0Z"/><circle cx="12" cy="12" r="3"/></symbol>
- <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.55 2.55 0 1 1 4 2c-1 .7-1.5 1.2-1.5 2.5M12 16.5h.01"/></symbol>
- <symbol id="orbit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M4 12C-6 25 13 18 21 9Q25 3 19 5"/></symbol>
- <symbol id="journal" viewBox="0 0 24 24"><path d="M5 3h14v18H5q-2 0-2-2V5q0-2 2-2ZM7 3v18M10 8h6m-6 4h4"/></symbol>
- <symbol id="tune" viewBox="0 0 24 24"><path d="M3 6h7m4 0h7M3 12h12m4 0h2M3 18h2m4 0h12"/><circle cx="12" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="7" cy="18" r="2"/></symbol>
- <symbol id="ship" viewBox="0 0 24 24"><path d="m12 2 9 18-9-5-9 5zM12 15V7M10 20l-1 2m6 0-1-2"/></symbol>
- <symbol id="scan" viewBox="0 0 24 24"><path d="M3 8V4h5m8 0h5v4M3 16v4h5m8 0h5v-4M2 12h20"/><circle cx="12" cy="12" r="4"/></symbol>
- <symbol id="up" viewBox="0 0 24 24"><path d="m4 16 8-8 8 8"/></symbol>
- <symbol id="boost" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M5 19l7-7 7 7"/></symbol>
- <symbol id="target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/><circle cx="12" cy="12" r="1"/></symbol>
- <symbol id="signal" viewBox="0 0 24 24"><path d="M8 8a6 6 0 0 0 0 8m8 0a6 6 0 0 0 0-8M5 5a10 10 0 0 0 0 14m14 0a10 10 0 0 0 0-14"/><circle cx="12" cy="12" r="1.5"/></symbol>
+ <symbol id="audio" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3Zm13 0q3 3 0 6m3-10q6 7 0 14"/></symbol>
+ <symbol id="silent" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3Zm13 0 6 6m0-6-6 6"/></symbol>
+ <symbol id="cog" viewBox="0 0 24 24"><path d="m9 4 .7-2h4.6l.7 2 2 .9 2.2-.8 2.4 4.1-1.7 1.7v4.2l1.7 1.7-2.4 4.1-2.2-.8-2 .9-.7 2H9.7L9 20l-2-.9-2.2.8-2.4-4.1 1.7-1.7V9.9L2.4 8.2l2.4-4.1L7 4.9Z"/><circle cx="12" cy="12" r="3.35"/></symbol>
+ <symbol id="people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1q0-5 7-5t7 5v1M16 5a3.5 3.5 0 0 1 0 6.8M18 14q4 1 4 6"/></symbol>
+ <symbol id="blade" viewBox="0 0 40 40"><path d="m12 22 17-17 7-1-1 7-17 17Zm-5-3 14 14M14 26l-9 9m-2-3 5 5" stroke-width="3.4"/><path fill="currentColor" stroke="none" d="M15 25 33 7 18 28Z"/></symbol>
+ <symbol id="strike" viewBox="0 0 40 40"><use href="#blade" width="40" height="40"/><path d="m4 14 7-7m1 3 7-7M26 32l6-6" stroke-width="2.5"/></symbol>
+ <symbol id="jumpSign" viewBox="0 0 40 40"><path d="m5 23 15-15 15 15M10 32l10-10 10 10" stroke-width="5"/></symbol>
+ <symbol id="arts" viewBox="0 0 40 40"><path d="M32 1 14 18l8 1-16 20 24-23-9-1Z" fill="currentColor"/><path d="M5 27A17 17 0 0 1 19 4m16 9a17 17 0 0 1-14 23" stroke-width="3"/></symbol>
+ <symbol id="heart" viewBox="0 0 24 24"><path fill="currentColor" d="M12 21 3 12C-2 4 7 0 12 6 17 0 26 4 21 12Z"/></symbol>
+ <symbol id="closeIcon" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></symbol>
+ <symbol id="exitIcon" viewBox="0 0 24 24"><path d="M12 4H4v16h8m-2-8h12m-6-6 6 6-6 6"/></symbol>
+ <symbol id="home" viewBox="0 0 24 24"><path d="M2 11 12 3l10 8m-17-2v12h14V9m-9 12v-7h4v7"/></symbol>
  <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
 </svg>
-<canvas id="space" aria-label="宇宙船の視界"></canvas>
-<div id="shade"></div>
-<header id="top">
-  <div class="brand"><img src="/mark.svg" alt="">KGS</div>
-  <div class="tools"><time id="clock"></time>
-    <button class="icon" id="sound" aria-label="音をオン"><svg><use href="#muted"/></svg></button>
-    <button class="icon" id="full" aria-label="全画面表示"><svg><use href="#expand"/></svg></button>
-  </div>
-</header>
-<main id="welcome">
-  <div class="intro">
-    <h1><img src="/title.svg" alt="HYPERSPACE"></h1>
-    <p>自分の宇宙船で、星々を探検しよう。</p>
-  </div>
-  <form id="login">
-    <h2>KGSアカウントでログイン</h2>
-    <div class="pair">
-      <label>期生<span class="choice"><select name="cohort" id="cohort"><option value="202511">11期</option><option value="202612">12期</option></select></span></label>
-      <label>出席番号<input id="number" type="text" inputmode="numeric" placeholder="01" autocomplete="username" pattern="[0-9]{1,2}" maxlength="2" required></label>
+<section id="homeScreen">
+  <header id="mast"><div class="brand"><img src="/mark.svg" alt="">KGS</div><button class="square sound" aria-label="音をオン"><svg><use href="#silent"/></svg></button></header>
+  <main>
+    <div class="gameName">
+      <h1><img src="/title.svg" alt="STICK BATTLE 2D"></h1>
+      <div class="sub">棒人間バトル</div>
     </div>
-    <label>本人用PIN<span class="pin"><input id="pin" type="password" autocomplete="current-password" inputmode="numeric" maxlength="4" placeholder="••••" required pattern="[0-9]{4}"><button type="button" id="reveal" aria-label="PINを表示"><svg><use href="#eye"/></svg></button></span></label>
-    <button class="primary" id="submit" type="submit" disabled><span>ログインして出航</span><svg><use href="#arrow"/></svg></button>
-    <p id="error" role="alert"></p>
-  </form>
-</main>
-<div id="callsign"><i></i><span>AV–07</span> KESTREL</div>
-<section id="hud" hidden>
-  <div id="instruments" hidden><canvas id="cockpit"></canvas><canvas id="scope"></canvas></div>
-  <div id="contacts"></div>
-  <div id="sweep" hidden></div>
-  <div class="reticle"><svg viewBox="0 0 108 56"><path d="M4 28h18l6 5h9m34 0h9l6-5h18M54 11v6"/><circle cx="54" cy="28" r="6"/></svg></div>
-  <button id="focus" aria-label="目標天体を正面に向ける"><svg><use href="#target"/></svg></button>
-  <header class="flightTop">
-    <button id="destination" aria-label="目的地を選ぶ">
-      <span class="micro" id="class"></span>
-      <strong><span id="world"></span><svg><use href="#up"/></svg></strong>
-      <span id="distance"></span>
-    </button>
-    <nav>
-      <button id="atlas" title="星図 (M)"><svg><use href="#orbit"/></svg><span>星図</span></button>
-      <button id="book" title="航海日誌 (J)"><svg><use href="#journal"/></svg><span>日誌</span></button>
-      <button id="camera" title="視点切替 (C)"><svg><use href="#cameraIcon"/></svg><span>視点</span></button>
-      <button id="settings" title="機体・設定"><svg><use href="#tune"/></svg><span>設定</span></button>
-    </nav>
-  </header>
-  <button id="network"><svg><use href="#signal"/></svg><span id="networkState">ソロ</span></button>
-  <div id="stick" aria-label="操縦スティック"><i></i><div id="thumb"></div></div>
-  <div id="engine">
-    <button id="warp" aria-label="ブースト"><svg><use href="#boost"/></svg></button>
-    <button id="thrust" aria-label="前進"><svg><use href="#up"/></svg></button>
-    <button id="reverse" aria-label="後退"><svg><use href="#up"/></svg></button>
-  </div>
-  <div id="panel">
-    <div id="flightStatus"><i></i><span id="mode"></span></div>
-    <div class="reading"><output id="speed">0</output><small>km/s</small></div>
-    <div id="track"><i></i></div>
-    <button id="action" class="primary"><svg><use href="#scan"/></svg><span></span></button>
-  </div>
-  <div id="toast" role="status" hidden></div>
-  <div id="save" role="status"></div>
-</section>
-<dialog id="modal" aria-labelledby="title">
-  <div class="modalHead">
-    <div><p id="eyebrow" class="micro"></p><h2 id="title"></h2></div>
-    <button id="dismiss" class="icon" aria-label="閉じる"><svg><use href="#close"/></svg></button>
-  </div>
-  <section id="mapPane" hidden>
-    <div id="chart" aria-label="ソリス星系の星図">
-      <canvas id="grid"></canvas><div id="orbs"></div><div id="mapShip" aria-label="自分の宇宙船"><svg><use href="#ship"/></svg></div>
-    </div>
-    <div id="chartInfo">
-      <div class="readout">
-        <span class="orb" id="mapPlanet"></span>
-        <div><small id="mapType"></small><h3 id="mapName"></h3><p id="mapRange"></p></div>
+    <img class="duel" src="/duel.svg" alt="剣を交える二人の棒人間">
+    <div class="entrance">
+      <form id="login">
+        <h2>KGSアカウントでログイン</h2>
+        <div class="cols">
+          <label>期生<span class="select"><select id="cohort"><option value="202511">11期</option><option value="202612">12期</option></select></span></label>
+          <label>出席番号<input id="number" placeholder="01" maxlength="2" inputmode="numeric" autocomplete="username" pattern="[0-9]{1,2}" required></label>
+        </div>
+        <label>本人用PIN<span class="pin"><input type="password" id="pin" placeholder="••••" inputmode="numeric" autocomplete="current-password" maxlength="4" pattern="[0-9]{4}" required>
+          <button id="reveal" type="button" aria-label="PINを表示"><svg><use href="#eye"/></svg></button></span></label>
+        <button class="primary" id="submit" disabled>ログインして参戦<svg><use href="#arrow"/></svg></button>
+        <p class="hint">参加中は、ほかのプレイヤーにKGSの表示名が見えます。</p>
+      </form>
+      <div id="lobby" hidden>
+        <h2>ロビー</h2>
+        <div class="playerCard"><img src="/mark.svg" alt=""><strong id="yourName"></strong><span><svg><use href="#blade"/></svg>剣</span></div>
+        <button class="primary" id="play">ワールドに戻る<svg><use href="#arrow"/></svg></button>
+        <button id="logout"><svg><use href="#exitIcon"/></svg>ログアウト</button>
       </div>
-      <div id="planButtons"><button id="aim" class="lineBtn">目標に設定</button><button id="go" class="primary"></button></div>
+      <p id="error" role="alert"></p>
     </div>
-    <div id="fleetList" aria-label="ほかの探査船"></div>
-  </section>
-  <section id="bookPane" hidden>
-    <div class="progress"><i id="fill"></i></div>
-    <div id="observations"></div>
-    <button class="lineBtn wide" id="nextMap">星図で次の目的地を探す<svg><use href="#arrow"/></svg></button>
-  </section>
-  <section id="settingsPane" hidden>
-    <div class="account"><svg><use href="#ship"/></svg><span id="pilot"></span><button id="logout">ログアウト<svg><use href="#leave"/></svg></button></div>
-    <form id="paint">
-      <label>船名<input id="shipName" type="text" maxlength="18" autocomplete="off" required></label>
-      <fieldset><legend>機体のアクセントカラー</legend><div id="colors"></div></fieldset>
-      <button class="lineBtn wide" id="apply">機体に反映</button>
-    </form>
-    <button id="online" class="setting" role="switch" aria-checked="false">ほかの探査船と飛ぶ<i></i></button>
-    <p class="text">オンにすると、接続中のKGSユーザー同士で表示名と機体の位置・向き・色を共有します。</p>
-    <div class="setting">サウンド<button id="speak" role="switch" aria-label="サウンド" aria-checked="false"><i></i></button></div>
-    <div class="choices"><button id="guide" class="lineBtn"><svg><use href="#help"/></svg>操縦ガイド</button><button class="lineBtn" id="expandView"><svg><use href="#expand"/></svg>全画面</button></div>
-  </section>
-  <section id="guidePane" hidden>
-    <h3>星を見つける</h3><p>星図で目的地を選び、「自動航行」を押すと出発します。ブラウザを閉じても航行は続き、到着すると自動で停船します。</p>
-    <h3>観測する</h3><p>近くで停船して「スキャン」を押すと、天体の特徴や観測日時が航海日誌に記録されます。</p>
-    <h3>自由に飛ぶ</h3><p>左のスティックや画面のドラッグで方向を変え、右の矢印を押し続けて前進・後退。二重矢印でブースト、離すと減速します。操縦すると自動航行は解除されます。</p>
-    <div class="shortcuts"><span>前進・後退 <b>W / S</b></span><span>旋回 <b>← ↑ ↓ →</b></span><span>ブースト <b>Shift</b></span><span>視点切替 <b>C</b></span><span>星図 <b>M</b></span><span>航海日誌 <b>J</b></span></div>
-    <button id="back" class="primary">操縦に戻る</button>
-  </section>
-  <p id="note" role="status"></p>
+  </main>
+</section>
+<section id="arena" hidden>
+  <canvas id="field" aria-label="棒人間バトルのワールド"></canvas>
+  <header id="top">
+    <div class="stats"><span id="count" aria-label="参加人数"><svg><use href="#people"/></svg><strong id="online">1</strong></span><span class="coords"><i>X</i><b id="x">0</b><i>Y</i><b id="y">0</b></span></div>
+    <button id="settings" class="square" aria-label="設定"><svg><use href="#cog"/></svg></button>
+  </header>
+  <div id="message" hidden role="status"></div>
+  <div id="ko" hidden><strong>K.O.</strong><span id="respawn"></span></div>
+  <div id="controls">
+    <div id="pad" aria-label="移動スティック"><i></i><i></i><i></i><i></i><span id="thumb"></span></div>
+    <div id="actions">
+      <button class="action" id="skill" aria-label="技、満タン時はダブルタップで必殺技"><span class="charge"></span><span class="cool"></span><svg><use href="#arts"/></svg><b>技</b></button>
+      <button class="action" id="jump" aria-label="ジャンプ"><svg><use href="#jumpSign"/></svg><b>ジャンプ</b></button>
+      <button class="action" id="attack" aria-label="通常攻撃"><svg><use href="#strike"/></svg><b>攻撃</b></button>
+    </div>
+    <div id="statusBar">
+      <div id="health" role="progressbar" aria-label="体力" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+        <div id="life"></div><svg><use href="#heart"/></svg><strong><span id="hp">100</span> / 100</strong>
+      </div>
+      <button id="weapon" aria-label="武器を変更" title="武器を変更"><svg><use href="#blade"/></svg><strong>剣</strong></button>
+    </div>
+  </div>
+</section>
+<dialog id="menu">
+ <header><h2 id="menuTitle">設定</h2><button id="close" aria-label="閉じる"><svg><use href="#closeIcon"/></svg></button></header>
+ <div id="options">
+   <button class="sound line"><svg><use href="#silent"/></svg>サウンド<span>オフ</span></button>
+   <button class="line" id="practice"><svg><use href="#strike"/></svg>練習用の的<span>オフ</span></button>
+   <div id="guide">
+     <p>左スティックで移動し、近くの相手に剣を振ります。ジャンプで通常攻撃と技をかわせます。</p>
+     <p>技の灰色が消えたら再使用できます。金色の輪が一周したら、技をダブルタップで必殺技。</p>
+     <small>移動 WASD・矢印　 攻撃 J　 ジャンプ Space　 技 K</small>
+   </div>
+   <button id="leave" class="primary"><svg><use href="#home"/></svg>ロビーに戻る</button>
+ </div>
+ <div id="armory" hidden>
+   <button id="equip" class="line"><svg><use href="#blade"/></svg>剣<span><svg><use href="#tick"/></svg>装備中</span></button>
+   <p class="hint">今使える武器は剣のみです。</p>
+ </div>
 </dialog>
-<noscript>このアプリにはJavaScriptが必要です。</noscript>
 <script type="module" src="/game.js"></script>
 </body></html>

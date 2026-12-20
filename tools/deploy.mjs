@@ -11,7 +11,7 @@ const headers = `/*
   Permissions-Policy: camera=(),microphone=(),geolocation=()
   Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' wss://hyperspace.yosuke-gw.workers.dev; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'
 `
-export async function bundle(db){
+export async function bundle(){
   const manifest={},files={}
   const mime={'.webp':'image/webp','.js':'text/javascript; charset=utf-8','.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.woff2':'font/woff2','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8'}
   for(const key of await readdir('dist/site')){
@@ -24,7 +24,7 @@ export async function bundle(db){
   }
   const metadata={
     main_module:'worker.js',compatibility_date:'2026-12-16',
-    bindings:[{type:'service',name:'KGS_AUTH',service:'kgs01'},{type:'d1',name:'DB',id:db},
+    bindings:[{type:'service',name:'KGS_AUTH',service:'kgs01'},
       {type:'durable_object_namespace',name:'FLEET',class_name:'Fleet'}],
     keep_bindings:['secret_text'],
     assets:{config:{html_handling:'auto-trailing-slash',_headers:headers,run_worker_first:['/api/*']}},
@@ -59,8 +59,8 @@ export async function publish(request,account,data){
   return {id:result.id,etag:result.etag}
 }
 async function main(){
-  const {CLOUDFLARE_ACCOUNT_ID:account,CLOUDFLARE_API_TOKEN:key,HYPERSPACE_DB_ID:db}=process.env
-  if(!account||!key||!db)throw Error('Set Cloudflare account, token and D1 database ID.')
+  const {CLOUDFLARE_ACCOUNT_ID:account,CLOUDFLARE_API_TOKEN:key}=process.env
+  if(!account||!key)throw Error('Set Cloudflare account and API token.')
   const request=async ({path,method,body,headers,query})=>{
     const url=new URL('https://api.cloudflare.com/client/v4'+path)
     for(const [name,value] of Object.entries(query||{}))url.searchParams.set(name,value)
@@ -71,6 +71,6 @@ async function main(){
     if(!response.ok||!res.success)throw Error('Cloudflare '+response.status+' '+JSON.stringify(res.errors))
     return res
   }
-  console.log(await publish(request,account,await bundle(db)))
+  console.log(await publish(request,account,await bundle()))
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) await main()

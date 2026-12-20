@@ -1,0 +1,45 @@
+export function sfx(){
+  let context,on=false,noise
+  function tone(freq,to,duration,power,type='sine'){
+    if(!on||!context)return
+    const t=context.currentTime,amp=context.createGain()
+    amp.gain.setValueAtTime(.0001,t)
+    amp.gain.exponentialRampToValueAtTime(power,t+.009)
+    amp.gain.exponentialRampToValueAtTime(.0001,t+duration)
+    amp.connect(context.destination)
+    let voice
+    if(type==='wind'){
+      const f=context.createBiquadFilter()
+      voice=context.createBufferSource();voice.buffer=noise
+      f.type='bandpass';f.frequency.setValueAtTime(freq,t)
+      f.frequency.exponentialRampToValueAtTime(to,t+duration)
+      voice.connect(f);f.connect(amp)
+    }else{
+      voice=context.createOscillator();voice.type=type
+      voice.frequency.setValueAtTime(freq,t);voice.frequency.exponentialRampToValueAtTime(to,t+duration)
+      voice.connect(amp)
+    }
+    voice.start();voice.stop(t+duration)
+  }
+  function play(a){
+    if(!on)return
+    if(a==='attack')tone(2800,280,.24,.27,'wind')
+    if(a==='skill'){tone(3900,250,.43,.46,'wind');tone(880,360,.28,.08,'triangle')}
+    if(a==='ultimate'){tone(150,39,.65,.4,'triangle');tone(5200,180,.7,.65,'wind')}
+    if(a==='jump')tone(245,720,.23,.12)
+    if(a==='hit'){tone(170,55,.22,.34,'triangle');tone(7300,1400,.29,.37,'wind')}
+    if(a==='tap')tone(630,740,.1,.1)
+  }
+  return {play,get on(){return on},toggle(){
+    if(!context){
+      const Ac=window.AudioContext||window.webkitAudioContext
+      if(!Ac)return
+      context=new Ac()
+      noise=context.createBuffer(1,context.sampleRate,context.sampleRate)
+      const data=noise.getChannelData(0)
+      for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1
+    }
+    context.resume().catch(()=>{})
+    on=!on;play('tap')
+  }}
+}
