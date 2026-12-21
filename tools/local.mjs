@@ -13,7 +13,8 @@ const local=http.createServer(async(req,res)=>{
     if(u.pathname.startsWith('/api/')){
       const data=[]
       for await(const piece of req)data.push(piece)
-      const reply=await worker.fetch(new Request(u,{method:req.method,headers:req.headers,body:data.length?Buffer.concat(data):undefined}),env)
+      const request=new Request(u,{method:req.method,headers:req.headers,body:data.length?Buffer.concat(data):undefined})
+      const reply=await (u.pathname==='/api/login'?env.login(request):worker.fetch(request,env))
       res.writeHead(reply.status,Object.fromEntries(reply.headers));res.end(Buffer.from(await reply.arrayBuffer()))
     } else {
       const path=u.pathname==='/'?'/index.html':u.pathname
