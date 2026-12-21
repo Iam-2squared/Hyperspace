@@ -1,3 +1,4 @@
+import {playGate} from './play-gate.mjs'
 const cookie = '__Host-hyperspace'
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/
 const sessionHeader = (token,age) => ({
@@ -77,7 +78,7 @@ async function authenticate(req,env,body,action) {
 }
 
 export { Fleet } from './fleet.js'
-export default {
+const gameWorker = {
   async fetch(req,env){
     const url=new URL(req.url)
     if(url.pathname==='/api/health'&&req.method==='GET')
@@ -113,3 +114,4 @@ export default {
     }catch{return error('認証に接続できません。',503)}
   }
 }
+export default {fetch(req,env){return playGate(req,env,()=>gameWorker.fetch(req,env))}}

@@ -24,10 +24,10 @@ export async function bundle(){
   }
   const metadata={
     main_module:'worker.js',compatibility_date:'2026-12-16',
-    bindings:[{type:'service',name:'KGS_AUTH',service:'kgs01'},
+    bindings:[{type:'assets',name:'ASSETS'},{type:'service',name:'KGS_AUTH',service:'kgs01'},
       {type:'durable_object_namespace',name:'FLEET',class_name:'Fleet'}],
     keep_bindings:['secret_text'],
-    assets:{config:{html_handling:'auto-trailing-slash',_headers:headers,run_worker_first:['/api/*']}},
+    assets:{config:{html_handling:'auto-trailing-slash',_headers:headers,run_worker_first:['/api', '/api/*', '/', '/index', '/index.html']}},
     observability:{enabled:true,head_sampling_rate:.02,redact_query_string:true,traces:{enabled:true,head_sampling_rate:.01}}
   }
   return {manifest,files,metadata,worker:await readFile('dist/worker.js','utf8')}
