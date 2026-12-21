@@ -2,6 +2,7 @@ import {world} from './world.js'
 import {renderer} from './draw.js'
 import {overview} from './overview.js'
 import {construction} from './building.js'
+import {nextHour} from './terrain.js'
 import {clamp,SKILL,CHARGE,CELL,STRIDE,weapons,chargeLevel,FULL,WINDUP,TAP_WINDOW} from './battle.js'
 import {sfx} from './sound.js'
 const $=id=>document.getElementById(id)
@@ -11,6 +12,7 @@ let pendingSkill=0,tapTime=0,attackUntil=0,jumpUntil=0,lastHp=-1,lastStatus=0
 let lastFlick=0,flickDir=0,stickDir=0,selected=null,preferred=null
 let repeating=false,flickCount=0,downFlick=false
 let holdingSkill=null,focusTimer=0,lastLevel=0
+let lastCountdown=-1
 const keys=new Set(),touches=new Map()
 const armory=Object.keys(weapons)
 const skillIcons={sword:'flying',dual:'orbit',spear:'arts',bow:'wind',axe:'twister',hammer:'quake',star:'orbit',staff:'flame'}
@@ -87,6 +89,10 @@ const room=world({
     document.body.classList.add('playing')
   },
   count:refreshCount,
+  resetTerrain(){
+    building.reset();view.clearTerrain();hud.refresh()
+    toast('建築物をリセットしました')
+  },
   terrain(changes,t){
     hud.refresh()
     const sound=view.terrain(changes,t)
@@ -414,6 +420,13 @@ window.addEventListener('pagehide',()=>{if(!$('arena').hidden)room.close()})
 window.addEventListener('pageshow',e=>{if(e.persisted&&user&&!$('arena').hidden)join()})
 function status(p,t){
   showWeapon(p.weapon||'sword')
+  const secondsLeft=Math.ceil((nextHour(t)-t)/1000)
+  if(lastCountdown!==secondsLeft){
+    lastCountdown=secondsLeft
+    const two=n=>String(n).padStart(2,'0')
+    $('resetClock').textContent=two(Math.floor(secondsLeft/60))+':'+two(secondsLeft%60)
+    if(secondsLeft<=10&&room.tiles.size)toast('建築リセットまで '+secondsLeft+' 秒',1100)
+  }
   if(lastHp!==p.hp){
     $('hp').textContent=p.hp;$('health').setAttribute('aria-valuenow',p.hp)
     $('life').style.transform='scaleX('+p.hp/100+')'

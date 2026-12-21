@@ -118,6 +118,7 @@ try{
   assert.equal(await p.textContent('#rankList li:first-child strong'),'テスト剣士 1')
   await p.tap('#close')
   await p.tap('#mapButton');await p.waitForSelector('#positions .mine')
+  assert.match(await p.textContent('#resetClock'),/^(?:[0-5]\d:[0-5]\d|60:00)$/)
   assert.equal(await p.locator('#positions>div').count(),2)
   assert.ok(await p.locator('#fullMap').evaluate(el=>el.clientWidth>250&&el.clientHeight>120))
   await p.tap('#close')

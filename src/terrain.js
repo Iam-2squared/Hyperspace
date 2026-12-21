@@ -1,6 +1,9 @@
 // A block is always two whole cells wide and high, anchored at its lower left.
 export const CELL=32, BLOCK=2*CELL, DURABILITY=2, BODY=74, RADIUS=12
 export const LIMIT=300, EDGE=LIMIT*CELL
+// Japan's hour boundaries coincide with UTC hour boundaries.
+const HOUR=3600000
+export const nextHour=t=>(Math.floor(t/HOUR)+1)*HOUR
 export const onMap=(i,j)=>i>=-LIMIT/2&&i<LIMIT/2&&j>=0&&j<LIMIT/2
 export const boundX=x=>Math.max(-EDGE,Math.min(EDGE,x))
 export const tileKey=(i,j)=>i+','+j

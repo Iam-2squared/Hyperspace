@@ -260,11 +260,14 @@ body.playing{overflow:hidden;touch-action:none}
 #rankList strong,#positions strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #rankList b{font-size:18px;font-weight:900}
 .mapKey,.mapKey span,#positions>div{display:flex;align-items:center}
-.mapKey{gap:15px;margin-bottom:8px;font-size:12px}
+.mapKey{gap:7px 15px;margin-bottom:8px;font-size:12px;flex-wrap:wrap}
 .mapKey span{gap:5px}
 .mapKey span:before,#positions strong:before{content:"";width:9px;height:9px;display:inline-block;border-radius:50%;background:var(--ink)}
 .mapKey span:first-child:before,#positions .mine strong:before{background:var(--lemon);outline:1.5px solid var(--ink)}
-.mapKey span:last-child:before{border-radius:2px;background:#939ea9}
+.mapKey span:last-of-type:before{border-radius:2px;background:#939ea9}
+.countdown{margin-left:auto;white-space:nowrap}
+#resetClock{display:inline-block;min-width:4em;padding:2px 6px;background:var(--lemon);border-radius:6px;text-align:center;font-variant-numeric:tabular-nums}
+@media(max-width:490px){.countdown{width:100%;margin:1px 0 0}}
 #fullMap{width:100%;display:block;aspect-ratio:1.92}
 #positions{overflow:auto;max-height:22dvh;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr));gap:0 15px;margin-top:10px}
 #positions>div{gap:10px;padding:8px 3px;font-size:13px;border-top:1px solid #e2e5e9}

@@ -81,7 +81,7 @@ export default {
   async fetch(req,env){
     const url=new URL(req.url)
     if(url.pathname==='/api/health'&&req.method==='GET')
-      return reply({game:'STICK BATTLE',version:'3.5.0',configured:!!(env.KGS_AUTH&&env.KGS_HYPERSPACE_INTEGRATION_SECRET),world:!!env.FLEET})
+      return reply({game:'STICK BATTLE',version:'3.6.0',configured:!!(env.KGS_AUTH&&env.KGS_HYPERSPACE_INTEGRATION_SECRET),world:!!env.FLEET})
     if(url.pathname==='/api/world'){
       if(req.method!=='GET'||req.headers.get('Origin')!==url.origin||req.headers.get('Upgrade')?.toLowerCase()!=='websocket')
         return error('Forbidden',403)

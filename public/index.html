@@ -114,7 +114,7 @@
    <div id="vision" role="group" aria-label="表示範囲"><b>視野</b><button data-zoom="near">近め</button><button data-zoom="wide" aria-pressed="true">広め</button><button data-zoom="far">最広</button></div>
    <div id="guide">
      <p><b>移動</b>　左の丸の左右を同じ方向に2回タップでダッシュ。3回で突進攻撃「雷閃」。空中で下に倒すと急降下、もう一度ジャンプで二段跳び。</p>
-     <p><b>建築</b>　方眼に触れると2×2の足場を設置。移動しながら別の指で長押しするか、なぞると連続で置けます。「−」の付いた自分の足場は1回、相手の足場は2回タップで撤去。</p>
+     <p><b>建築</b>　方眼に触れると2×2の足場を設置。移動しながら別の指で長押しするか、なぞると連続で置けます。「−」の付いた自分の足場は1回、相手の足場は2回タップで撤去。毎時00分に全員の建築物が消えます。</p>
      <p><b>技</b>　タップで発射。長押しで0.5秒後に強化、1秒で最大。離すと発射します。金色の輪が一周したらダブルタップで必殺技。</p>
      <small>移動 A・D ／ ← →　急降下 S・↓<br>ジャンプ Space・↑　攻撃 J　技 K<br>武器 1〜8　地図 M　順位 R</small>
    </div>
@@ -130,7 +130,7 @@
    <p class="hint">練習用の的はキル数に含まれません</p>
  </div>
  <div id="atlas" hidden>
-   <div class="mapKey"><span>自分</span><span>プレイヤー</span><span>ブロック</span></div>
+   <div class="mapKey"><span>自分</span><span>プレイヤー</span><span>ブロック</span><div class="countdown">建築リセットまで <b id="resetClock">--:--</b></div></div>
    <canvas id="fullMap" aria-label="横はマイナス300から300、高さは0から300"></canvas>
    <div id="positions"></div>
  </div>

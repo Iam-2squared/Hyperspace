@@ -599,6 +599,7 @@ export function renderer(canvas){
   }
   return {
     reset(){camera=preview=null;targets=[];fragments=[];last=lead=rise=w=0},
+    clearTerrain(){preview=null;fragments=[]},
     point,
     hover(x,y,painting=false){preview=x==null?null:{x,y,painting}},
     terrain(tiles,time){

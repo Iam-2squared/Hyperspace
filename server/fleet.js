@@ -1,4 +1,4 @@
-import {BLOCK,EDGE,DURABILITY,openSpot,inside,touches,tileKey,firstBlock,closeBlocks} from '../src/terrain.js'
+import {BLOCK,EDGE,DURABILITY,openSpot,inside,touches,tileKey,firstBlock,closeBlocks,nextHour} from '../src/terrain.js'
 import {RoomStore} from './storage.js'
 import {STRIDE,createFighter,pose,steer,dash,rush,focus,drop,equip,begin,strike,launch,contact,impact,validCommand,moveFor,shotX} from '../src/battle.js'
 
@@ -45,13 +45,15 @@ export class Fleet {
     return {i,j,hp:DURABILITY}
   }
   updateTiles(changes,users,data,t){
-    if(!changes.length)return
-    data.tiles=changes
-    const geometry=changes.some(b=>b.hp!==1)
+    const reset=data.action==='reset'
+    if(!changes.length&&!reset)return
+    if(!reset)data.tiles=changes
+    const geometry=reset||changes.some(b=>b.hp!==1)
     if(geometry)for(const u of users){
       if(u.info.target)u.info.target=pose(u.info.target,t,this.tiles)
     }
-    this.store.apply(changes,data.action==='build'?users[0].info.tag:null)
+    if(reset)this.store.resetTerrain()
+    else this.store.apply(changes,data.action==='build'?users[0].info.tag:null,t)
     if(!geometry)return
     // Advance against the old geometry first. Never allow a new wall to
     // retroactively stop an earlier dash or a missing floor to rewind a fall.
@@ -62,6 +64,24 @@ export class Fleet {
       u.socket.serializeAttachment(u.info)
       data.players.push(p)
     }
+  }
+  alarm(){
+    const now=Date.now()
+    this.advance(now)
+    if(this.store.until>now)return this.ctx.storage.setAlarm(this.store.until)
+  }
+  clearBuildings(at){
+    if(!this.tiles.size){this.store.resetTerrain();return}
+    const users=this.peers(null,at)
+    for(const [tag,r] of this.recent){
+      if(r.until<=at)this.recent.delete(tag)
+      else r.p=pose(r.p,at,this.tiles)
+    }
+    // One small message per connection, regardless of the number of blocks.
+    const data={op:'update',action:'reset',t:at,players:[]}
+    this.updateTiles([],users,data,at)
+    const msg=JSON.stringify(data)
+    for(const u of users)this.send(u.socket,msg)
   }
   // Wake at the earliest predicted hit or expiry. A turn, jump, dash,
   // weapon action, join or departure invalidates the previous prediction.
@@ -103,7 +123,15 @@ export class Fleet {
   advance(t){
     // A delayed timer must settle earlier contacts before a new input can
     // change the trajectories, including simultaneous piercing hits.
-    while(this.next&&this.next.at<=t){
+    while((this.next&&this.next.at<=t)||(this.store.until&&this.store.until<=t)){
+      // Expiry wins ties. A late alarm must not erase new-hour construction
+      // or let a projectile collide with a wall which has already disappeared.
+      const until=this.store.until
+      if(until&&until<=t&&(!this.next||this.next.at>=until)){
+        this.clearBuildings(until)
+        this.plan(until)
+        continue
+      }
       const {at,id,victim,wall,repeat}=this.next
       const f=this.flights.get(id)
       if(f)this.resolve(f,victim,at,wall)
@@ -233,7 +261,10 @@ export class Fleet {
       info.target=pose(info.target,t,this.tiles)
       others.push(info.target)
     }
-    if(m.a==='build'||m.a==='chip'){
+    if((m.a==='build'||m.a==='chip')&&m.until!==undefined&&m.until!==nextHour(t)){
+      // A late tap from the previous hour cannot edit the new board.
+      ok=false
+    }else if(m.a==='build'||m.a==='chip'){
       const seen=new Set()
       for(const [i,j] of [[m.i,m.j],...(m.more||[])]){
         const key=tileKey(i,j)
@@ -300,7 +331,7 @@ export class Fleet {
     if(repeat)data.auto=true
     else data.ack=info.last
     if(shot)data.shot=shot
-    if(!ok&&m.a==='build'&&!m.more)data.blocked=true
+    if(!ok&&m.a==='build'&&!m.more&&(m.until===undefined||m.until===nextHour(t)))data.blocked=true
     if(changes.length)this.updateTiles(changes,[{socket:ws,info,p},...users],data,t)
     if(data.players===changed)ws.serializeAttachment(info)
     if(!users.length)data.target=info.target||null

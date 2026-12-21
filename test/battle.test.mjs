@@ -6,7 +6,7 @@ import {
   createFighter,pose,steer,dash,equip,begin,strike,validCommand,distance,launch,contact,impact,shotX
 } from '../src/battle.js'
 import {Fleet} from '../server/fleet.js'
-import {BLOCK,CELL,BODY,RADIUS,EDGE,inside,tileKey,openSpot} from '../src/terrain.js'
+import {BLOCK,CELL,BODY,RADIUS,EDGE,inside,tileKey,openSpot,nextHour} from '../src/terrain.js'
 import {standings,edgeNames} from '../src/overview.js'
 import {movementClock,world} from '../src/world.js'
 import worker,{displayName} from '../server/worker.js'
@@ -497,12 +497,16 @@ test('a new wall intercepts a shot already in flight, with one skill or two arro
   }
 })
 function persistence(rows=[]){
-  const store=new Map(rows),writes=[]
+  const store=new Map(rows),writes=[],alarms=[]
+  let alarm=null
   async function load(){
     let loaded
     const sockets=new Set()
     const ctx={storage:{
       list:async()=>structuredClone(store),
+      getAlarm:async()=>alarm,
+      setAlarm(at){alarm=at;alarms.push(at)},
+      deleteAlarm(){alarm=null},
       put(obj){for(const [k,v] of Object.entries(obj)){writes.push(k);store.set(k,structuredClone(v))}},
       delete(keys){for(const k of keys){store.delete(k);writes.push(k)}}},
       blockConcurrencyWhile:fn=>{loaded=fn()},getWebSockets:()=>sockets,acceptWebSocket:ws=>sockets.add(ws)}
@@ -510,9 +514,10 @@ function persistence(rows=[]){
     await loaded
     return room
   }
-  return {store,writes,load}
+  return {store,writes,load,alarms,get alarm(){return alarm}}
 }
-test('room persists tiles across hibernation and restores the damaged state on join',async()=>{
+test('room persists tiles across hibernation and restores the damaged state on join',async t=>{
+  t.mock.method(Date,'now',()=>start)
   const {store,load}=persistence()
   const room=await load()
   const p=createFighter('t','T',[],start)
@@ -640,19 +645,21 @@ test('constant floor movement cannot cross walls, even after several seconds wit
   const floor=board(...Array.from({length:300},(_,i)=>[i-150,0]))
   assert.deepEqual(openSpot(floor,0),{x:0,y:BLOCK})
 })
-test('storage batches edits in the same region and skips net-zero construction',async()=>{
+test('storage batches edits in the same region and skips net-zero construction',async t=>{
+  t.mock.method(Date,'now',()=>start)
   const {store,load,writes}=persistence()
   const room=await load()
   for(let i=1;i<=12;i++)room.store.apply([{i,j:1,hp:2}],'builder')
   assert.equal(room.tiles.size,12)
   assert.equal(writes.length,0)
   room.store.flush()
-  assert.equal(writes.length,1)
-  assert.equal(store.size,1)
+  assert.deepEqual(writes,['block:r:0,0','terrainUntil'])
+  assert.equal(store.size,2)
+  assert.equal(store.get('terrainUntil'),nextHour(start))
   room.store.apply([{i:13,j:0,hp:2}],'builder')
   room.store.apply([{i:13,j:0,hp:0}])
   room.store.flush()
-  assert.equal(writes.length,1)
+  assert.equal(writes.length,2)
   const restored=await load()
   assert.equal(restored.tiles.size,12)
   assert.equal(restored.store.owners.get('5,1'),'builder')
@@ -665,7 +672,7 @@ test('storage batches edits in the same region and skips net-zero construction',
   assert.ok(!restored.tiles.has('5,1'))
   ws.readyState=3
   restored.webSocketClose(ws,1000)
-  assert.equal(writes.length,2)
+  assert.equal(writes.length,3)
   assert.equal(restored.store.timer,null)
   assert.equal((await load()).tiles.size,11)
 })
@@ -885,4 +892,147 @@ test('building strokes validate every cell and share a single placement update w
   send(a,'chip',{i:5,j:3})
   assert.ok(!room.tiles.has('5,3'))
   assert.ok(room.tiles.has('4,3'))
+})
+
+const boundary=Date.parse('2026-12-22T12:00:00+09:00')
+test('all builders reset together at :00, including platforms placed a millisecond before',t=>{
+  let now=boundary-5000
+  t.mock.method(Date,'now',()=>now)
+  const {room,clients:[a,b],send}=party(2)
+  send(a,'build',{i:2,j:0})
+  Object.assign(b.info.p,{x:160,y:BLOCK,grounded:true,hp:63,weapon:'axe',score:9})
+  now=boundary-1
+  send(b,'build',{i:4,j:8,more:[[5,8],[6,8]]})
+  assert.equal(room.tiles.size,4)
+  assert.equal(room.store.until,boundary)
+  assert.equal(b.info.p.y,BLOCK)
+  now=boundary
+  room.alarm()
+  for(const u of [a,b]){
+    const msg=u.out.at(-1)
+    assert.equal(msg.action,'reset')
+    assert.equal(msg.t,boundary)
+    assert.equal(msg.players.length,2)
+    assert.ok(!('tiles' in msg))
+  }
+  assert.equal(room.tiles.size,0)
+  assert.equal(room.store.owners.size,0)
+  assert.equal(room.store.groups.size,0)
+  assert.equal(b.info.p.y,BLOCK)
+  assert.ok(!b.info.p.grounded)
+  assert.equal(pose(b.info.p,boundary+260,room.tiles).y,0)
+  assert.equal(b.info.p.hp,63)
+  assert.equal(b.info.p.weapon,'axe')
+  assert.equal(b.info.p.score,9)
+  room.alarm()
+  assert.equal(b.out.filter(m=>m.action==='reset').length,1)
+  assert.equal(nextHour(boundary),boundary+3600000)
+})
+
+test('a late wake processes the reset before the first new build and ignores stale taps',t=>{
+  let now=boundary-120
+  t.mock.method(Date,'now',()=>now)
+  const {room,clients:[a,b],send}=party(2)
+  send(a,'build',{i:4,j:4,until:boundary})
+  now=boundary+180
+  send(b,'build',{i:4,j:4,until:nextHour(now)})
+  assert.deepEqual(a.out.slice(-2).map(m=>m.action),['reset','build'])
+  send(a,'chip',{i:4,j:4,until:boundary})
+  send(a,'build',{i:7,j:4,until:boundary})
+  assert.equal(room.tiles.size,1)
+  assert.equal(room.tiles.get('4,4').hp,2)
+  assert.equal(room.store.owners.get('4,4'),b.info.tag)
+  assert.equal(room.store.until,nextHour(boundary))
+  a.readyState=b.readyState=3
+  room.advance(boundary+3600000)
+  assert.equal(room.tiles.size,0)
+})
+
+test('the reset clears persisted and unsaved terrain, keeping scores, including pending KOs',async t=>{
+  let now=boundary-5000
+  t.mock.method(Date,'now',()=>now)
+  const db=persistence([['kills',[['first',4]]],['unrelated',12]])
+  const room=await db.load()
+  for(let i=-150;i<=145;i+=16)for(let j=0;j<150;j+=16)
+    room.store.apply([{i,j,hp:2}],'a')
+  room.store.flush()
+  assert.deepEqual(db.alarms,[boundary])
+  assert.ok(db.store.size>128)
+  const resumed=await db.load()
+  assert.equal(resumed.tiles.size,190)
+  assert.deepEqual(db.alarms,[boundary])
+  now=boundary-10
+  resumed.store.apply([{i:2,j:1,hp:2}],'b')
+  resumed.store.score('second',9)
+  now=boundary+50
+  resumed.alarm()
+  assert.equal(resumed.store.timer,null)
+  assert.equal(resumed.store.changed.size,0)
+  assert.deepEqual([...db.store],[['kills',[['first',4],['second',9]]],['unrelated',12]])
+  const restored=await db.load()
+  assert.equal(restored.tiles.size,0)
+  assert.equal(restored.store.scores.get('second'),9)
+  restored.store.apply([{i:7,j:3,hp:2}],'a')
+  restored.store.flush()
+  assert.deepEqual(db.alarms,[boundary,nextHour(now)])
+  restored.alarm()
+  assert.ok(restored.tiles.has('7,3'))
+  assert.equal(db.alarm,nextHour(now))
+})
+
+test('unoccupied rooms and undated pre-release blocks expire before a later join',async t=>{
+  let now=boundary+3*3600000
+  t.mock.method(Date,'now',()=>now)
+  for(const markers of [[],[['terrainUntil',boundary]]]){
+    const db=persistence([['block:1,1',{i:1,j:1,hp:2}],['block:r:1,0',[[17,0,2,'former']]],...markers])
+    const room=await db.load()
+    const ws={serializeAttachment(){},send(s){this.msg=JSON.parse(s)}}
+    room.join(ws,{tag:'new',name:'新規',until:now+5000})
+    assert.deepEqual(ws.msg.tiles,[])
+    assert.equal(db.store.size,0)
+    assert.equal(db.alarms.length,0)
+  }
+})
+
+test('a flying sword no longer hits expired cover when an alarm arrives late',t=>{
+  let now=boundary-20
+  t.mock.method(Date,'now',()=>now)
+  const {room,clients:[a,b],send}=party(2)
+  b.info.p.x=325
+  send(a,'build',{i:2,j:0})
+  send(a,'skill')
+  assert.ok(room.next.wall&&room.next.at>boundary)
+  now=boundary+800
+  room.alarm()
+  assert.equal(b.info.p.hp,76)
+  assert.equal(room.timer,null)
+  assert.deepEqual(b.out.slice(-2).map(m=>m.action),['reset','impact'])
+})
+
+test('local clock clears idle terrain once, resets a held brush and uses no extra requests',t=>{
+  const original=globalThis.WebSocket,sent=[]
+  let socket,resets=0
+  globalThis.location={href:'https://example.test/'}
+  globalThis.WebSocket=class{
+    constructor(){socket=this;this.readyState=1}
+    send(s){sent.push(s)}
+    close(){}
+  }
+  const room=world({ready(){},count(){},terrain(){},resetTerrain(){resets++}})
+  t.after(()=>{room.close();globalThis.WebSocket=original;delete globalThis.location})
+  const p=createFighter('b','builder',[],boundary-700)
+  p.x=160;p.y=BLOCK
+  const emit=m=>socket.onmessage({data:JSON.stringify({players:[p],...m})})
+  room.open()
+  emit({op:'ready',t:p.t,id:p.id,until:boundary+20000,tiles:[{i:2,j:0,hp:2}]})
+  assert.equal(room.frames(boundary-1)[0].y,BLOCK)
+  assert.equal(room.frames(boundary)[0].y,BLOCK)
+  assert.equal(room.frames(boundary+230)[0].y,0)
+  assert.equal(room.tiles.size,0)
+  assert.equal(resets,1)
+  emit({op:'update',t:boundary,action:'reset',players:[{...p,t:boundary,grounded:false}]})
+  assert.equal(resets,1)
+  emit({op:'update',t:boundary+500,action:'build',tiles:[{i:5,j:4,hp:2}]})
+  assert.equal(room.tiles.size,1)
+  assert.deepEqual(sent,['ping'])
 })

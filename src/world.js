@@ -1,4 +1,4 @@
-import {EDGE,boundX,inside,tileKey} from './terrain.js'
+import {EDGE,boundX,inside,tileKey,nextHour} from './terrain.js'
 import {STRIDE,clamp,pose,steer,begin,launch,dash,rush,focus,drop,equip,shotX} from './battle.js'
 
 // Predict the server time at which an input arrives. Wall-clock adjustments
@@ -33,7 +33,21 @@ export function world(events){
   const players=new Map(),shots=new Map(),tiles=new Map(),clock=movementClock()
   let ws,alive=false,me='',sequence=0,pending=[],ahead=null,blend=null,lastPing=0
   let renew,watchdog,heartbeat,retry,attempt=0,lastInput=0,lastReply=0
+  let terrainUntil=0,clearedAt=0
   const now=clock.now
+  function resetTerrain(at){
+    if(at<=clearedAt)return
+    clearedAt=at;terrainUntil=0
+    pending=pending.filter(({m})=>!m.until||m.until>at)
+    // Preserve the height on the old floor until the exact removal time.
+    // Predict locally if a sleeping server's alarm reaches the tab late.
+    if(tiles.size){
+      for(const [id,p] of players)players.set(id,pose(p,at,tiles))
+      if(ahead)ahead=pose(ahead,at,tiles)
+      tiles.clear()
+    }
+    events.resetTerrain()
+  }
   const others=t=>Array.from(players.values()).filter(p=>p.id!==me).map(p=>pose(p,t,tiles))
   function displayed(t){
     const p=pose(ahead,t,tiles)
@@ -74,7 +88,7 @@ export function world(events){
   function input(a,x=0){
     if(!me||!ahead||ws?.readyState!==1)return
     const m={a,n:++sequence},t=now()
-    if(a==='build'||a==='chip'){m.i=x.i;m.j=x.j}
+    if(a==='build'||a==='chip'){m.i=x.i;m.j=x.j;m.until=nextHour(t)}
     if(a==='build'&&x.more)m.more=x.more
     if(a==='equip')m.weapon=x
     if(a==='attack'&&x===true)m.hold=true
@@ -88,7 +102,7 @@ export function world(events){
     clearTimeout(watchdog);clearTimeout(renew);clearTimeout(retry);clearInterval(heartbeat)
     const old=ws;ws=null
     if(old){old.onclose=old.onmessage=null;old.close(1000)}
-    players.clear();shots.clear();tiles.clear();me='';sequence=0;pending=[];ahead=blend=null
+    players.clear();shots.clear();tiles.clear();me='';sequence=terrainUntil=clearedAt=0;pending=[];ahead=blend=null
   }
   function connect(){
     disconnect()
@@ -133,7 +147,8 @@ export function world(events){
       if(!me)return
       const t=now()
       const previous=ahead&&msg.players.some(p=>p.id===me)?displayed(t):null
-      if(msg.tiles){
+      if(msg.action==='reset')resetTerrain(msg.t)
+      if(msg.tiles&&msg.t>=clearedAt){
         for(const b of msg.tiles){
           const key=tileKey(b.i,b.j)
           if(b.hp){
@@ -141,6 +156,7 @@ export function world(events){
             tiles.set(key,b)
           }else tiles.delete(key)
         }
+        terrainUntil=tiles.size?nextHour(msg.t):0
         if(msg.op!=='ready')events.terrain(msg.tiles,t)
       }
       if(msg.blocked)events.blocked()
@@ -222,6 +238,9 @@ export function world(events){
       for(const [id,s] of shots)if(t>=s.end)shots.delete(id)
       return shots.values()
     },
-    frames(t){return ahead?[displayed(t),...others(clock.remote(t))]:[]}
+    frames(t){
+      if(terrainUntil&&t>=terrainUntil)resetTerrain(terrainUntil)
+      return ahead?[displayed(t),...others(clock.remote(t))]:[]
+    }
   }
 }
