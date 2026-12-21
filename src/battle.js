@@ -4,6 +4,7 @@ export {CELL} from './terrain.js'
 // Only directions and actions go up the wire. Both peers sample the same motion.
 export const RUN=396, STRIDE=4800, LEAP=440, SKILL=640, CHARGE=11000, REVIVE=2600
 export const GROUND=0, APEX=128, DASH=520, BURST=114
+export const RUSH_CD=2600, TAP_WINDOW=260, WINDUP=160, HALF=500, FULL=1000
 const JUMP_SPEED=4*APEX/LEAP, GRAVITY=8*APEX/(LEAP*LEAP)
 export const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(v,b))
 export const distance=(a,b)=>Math.abs(a.x-b.x)
@@ -34,7 +35,28 @@ export const weapons={
     skill:{reach:608,speed:665,radius:32,height:64,damage:31,delay:315,knock:76,duration:320}}
 }
 export const ultimate={reach:248,damage:45,delay:470,knock:139,duration:552}
-export const moveFor=(weapon,kind)=>kind==='ultimate'?ultimate:weapons[weapon||'sword'][kind]
+const flash={reach:292,speed:1700,radius:31,height:51,damage:22,delay:175,knock:88,duration:245}
+// Full-charge properties are derived once here, never accepted over the wire.
+const charged={
+  sword:['天裂斬',40,1.45,1.25,2],
+  dual:['双旋刃',36,1.50,1.38,2],
+  spear:['雷貫槍',42,1.55,1.40,4],
+  bow:['流星矢',37,1.85,1.35,2],
+  axe:['暴風斧',46,1.36,1.20,3],
+  hammer:['地砕震',49,1.55,1.18,5],
+  star:['影手裏剣',34,1.55,1.45,2],
+  staff:['太陽弾',48,1.46,1.17,2]
+}
+for(const [key,[name,damage,range,speed,walls]] of Object.entries(charged)){
+  const w=weapons[key],s=w.skill
+  w.chargedArt=name
+  w.power={...s,reach:Math.round(s.reach*1.16),speed:Math.round(s.speed*1.12),
+    damage:Math.round(s.damage*1.25),radius:s.radius+4,height:s.height+7,knock:s.knock*1.25,walls:1}
+  w.full={...s,reach:Math.round(s.reach*range),speed:Math.round(s.speed*speed),damage,
+    radius:s.radius+10,height:s.height+(key==='staff'?34:16),knock:s.knock*1.65,walls}
+}
+export const moveFor=(weapon,kind)=>kind==='ultimate'?ultimate:kind==='rush'?flash:weapons[weapon||'sword'][kind]
+export const chargeLevel=(p,t)=>!p.focus?0:t-p.focus.t>=FULL?2:t-p.focus.t>=HALF?1:0
 export function spawn(others,t,tiles){
   const alive=others.map(p=>pose(p,t,tiles)).filter(p=>p.hp)
   if(!alive.length)return {...openSpot(tiles,0),face:1}
@@ -48,7 +70,7 @@ export function spawn(others,t,tiles){
   return {...openSpot(tiles,origin),face:origin>0?-1:1}
 }
 export function createFighter(id,name,others,t,tiles){
-  return {id,name,...spawn(others,t,tiles),t,vy:0,jumps:0,grounded:true,mx:0,walkEnd:0,leap:null,force:null,weapon:'sword',dashAt:0,
+  return {id,name,...spawn(others,t,tiles),t,vy:0,jumps:0,grounded:true,mx:0,walkEnd:0,leap:null,force:null,weapon:'sword',dashAt:0,rushAt:0,focus:null,
     hp:100,score:0,revive:0,safe:0,hit:0,swing:null,ready:0,skillAt:0,goldAt:t+CHARGE}
 }
 const travel=(f,t)=>1-(1-clamp((t-f.t)/f.ms))**3
@@ -60,28 +82,53 @@ function dx(p,start,end){
 export function pose(p,t,tiles){
   if(p.revive&&t>=p.revive){
     return {...p,...openSpot(tiles,p.home.x),face:p.home.face,hp:100,home:null,revive:0,safe:p.revive+1400,
-      mx:0,vy:0,jumps:0,grounded:true,force:null,leap:null,swing:null,hit:0,walkEnd:0,t}
+      mx:0,vy:0,jumps:0,grounded:true,force:null,leap:null,swing:null,focus:null,dive:false,chain:null,hit:0,walkEnd:0,t}
   }
   t=Math.max(t,p.t)
   const f=p.force,motion=integrate(p,t,tiles,dx,GRAVITY)
-  return {...p,...motion,leap:motion.grounded?null:p.leap,
+  return {...p,...motion,leap:motion.grounded?null:p.leap,dive:!!p.dive&&!motion.grounded,
     force:f&&t<f.t+f.ms?f:null,mx:p.walkEnd>t?p.mx:0,t}
 }
 export function steer(p,mx,t){
   if(!p.hp)return
   p.mx=clamp(mx,-1,1);p.walkEnd=t+STRIDE
-  if(Math.abs(p.mx)>.12)p.face=Math.sign(p.mx)
+  if(Math.abs(p.mx)>.12){
+    p.face=Math.sign(p.mx)
+    if(p.chain&&p.chain.side!==p.face)p.chain=null
+  }
 }
 export function dash(p,side,t){
   if(!p.hp||t<p.dashAt||Math.abs(side)!==1)return false
   p.face=side;p.dashAt=t+DASH
+  p.chain={side,until:t+TAP_WINDOW+95}
   p.force={x:side*104,ms:BURST,t,burst:true}
+  return true
+}
+export function rush(p,side,t){
+  if(!p.hp||!p.chain||p.chain.side!==side||p.face!==side||t>p.chain.until||t<p.rushAt)return false
+  p.chain=null;p.rushAt=t+RUSH_CD
+  p.force={x:side*256,ms:214,t,burst:true,rush:true}
+  p.safe=0;p.ready=Math.max(p.ready,t+flash.delay)
+  p.swing={kind:'rush',weapon:p.weapon,t,face:side,combo:0}
+  return true
+}
+export function focus(p,t){
+  if(!p.hp||p.focus||t<p.skillAt)return false
+  // Quick taps skip this message. The server measures the held interval
+  // from the start of the long press and adds the fixed gesture threshold.
+  p.focus={t:t-WINDUP,weapon:p.weapon}
+  return true
+}
+export function drop(p){
+  if(!p.hp||p.grounded||p.dive)return false
+  p.vy=-1.64;p.dive=true
   return true
 }
 export function equip(p,key){
   if(!Object.hasOwn(weapons,key))return false
   // An existing swing or shot keeps the weapon with which it was started.
   // Changing weapons never resets the attack, skill or ultimate timers.
+  if(p.weapon!==key)p.focus=null
   p.weapon=key
   return true
 }
@@ -91,11 +138,13 @@ export function begin(p,kind,others,t){
     if(p.jumps>=2)return false
     p.jumps=(p.jumps||0)+1
     p.leap=t;p.liftX=p.x;p.liftY=p.y
-    p.vy=JUMP_SPEED;p.grounded=false
+    p.vy=JUMP_SPEED;p.grounded=false;p.dive=false
     return true
   }
-  if(!['attack','skill','ultimate'].includes(kind)||t<p.ready||(kind!=='attack'&&t<p.skillAt)||
+  if(!['attack','skill','ultimate'].includes(kind)||(kind==='attack'&&p.focus)||t<p.ready||(kind!=='attack'&&t<p.skillAt)||
      (kind==='ultimate'&&t<p.goldAt))return false
+  if(kind==='skill'&&p.focus?.weapon===p.weapon)kind=['skill','power','full'][chargeLevel(p,t)]
+  p.focus=null
   const weapon=p.weapon||'sword',def=moveFor(weapon,kind)
   let face=p.face,closest=def.reach+1
   for(const q of others){
@@ -111,7 +160,10 @@ export function begin(p,kind,others,t){
   const combo=chain?(p.swing.combo+1)%3:0
   p.swing={kind,weapon,t,face,combo}
   p.safe=0;p.ready=t+def.delay+(combo===2?35:0)
-  if(kind!=='attack')p.skillAt=t+SKILL
+  if(kind!=='attack'){
+    p.skillSpan=kind==='full'?1100:kind==='power'?820:SKILL
+    p.skillAt=t+p.skillSpan
+  }
   if(kind==='ultimate')p.goldAt=t+CHARGE
   return true
 }
@@ -122,7 +174,7 @@ function damage(p,q,others,t,attack,tiles){
   const side=kind==='ultimate'?Math.sign(q.x-p.x)||face:face
   q.force={x:side*def.knock*(combo===2?2.2:1),ms:kind==='ultimate'?330:155,t}
   if(!q.hp){
-    q.mx=q.walkEnd=0;q.swing=null;q.revive=t+REVIVE
+    q.mx=q.walkEnd=0;q.swing=null;q.revive=t+REVIVE;q.focus=q.chain=null;q.dive=false
     q.home=spawn([p,...others.filter(r=>r.id!==q.id)],q.revive,tiles)
     p.score++
   }
@@ -187,9 +239,14 @@ export function impact(p,q,others,t,shot,first,tiles){
 }
 export function validCommand(m){
   if(!m||typeof m!=='object'||!Number.isSafeInteger(m.n)||m.n<1)return false
-  if(m.a==='build'||m.a==='chip')return Number.isSafeInteger(m.i)&&Number.isSafeInteger(m.j)&&onMap(m.i,m.j)
+  if(m.a==='build'||m.a==='chip'){
+    if(!Number.isSafeInteger(m.i)||!Number.isSafeInteger(m.j)||!onMap(m.i,m.j))return false
+    if(m.more===undefined)return true
+    return m.a==='build'&&Array.isArray(m.more)&&m.more.length<=7&&m.more.every(pair=>
+      Array.isArray(pair)&&pair.length===2&&pair.every(Number.isSafeInteger)&&onMap(...pair))
+  }
   if(m.a==='move')return Number.isFinite(m.x)&&Math.abs(m.x)<=1&&m.y===undefined
-  if(m.a==='dash')return m.x===1||m.x===-1
+  if(m.a==='dash'||m.a==='rush')return m.x===1||m.x===-1
   if(m.a==='equip')return typeof m.weapon==='string'&&Object.hasOwn(weapons,m.weapon)
-  return ['attack','release','jump','skill','ultimate','practice'].includes(m.a)
+  return ['attack','release','jump','drop','focus','cancel','skill','ultimate','practice'].includes(m.a)
 }

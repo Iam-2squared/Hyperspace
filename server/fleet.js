@@ -1,6 +1,6 @@
 import {BLOCK,EDGE,DURABILITY,openSpot,inside,touches,tileKey,firstBlock,closeBlocks} from '../src/terrain.js'
 import {RoomStore} from './storage.js'
-import {STRIDE,createFighter,pose,steer,dash,equip,begin,strike,launch,contact,impact,validCommand,moveFor,shotX} from '../src/battle.js'
+import {STRIDE,createFighter,pose,steer,dash,rush,focus,drop,equip,begin,strike,launch,contact,impact,validCommand,moveFor,shotX} from '../src/battle.js'
 
 // One deadline timer for projectiles and active attack holds, none while idle.
 // Hibernation-safe socket attachments hold player state.
@@ -126,9 +126,10 @@ export class Fleet {
     if(!source){this.flights.delete(s.id);return}
     const {p,info}=source
     if(wall){
-      this.flights.delete(s.id)
-      const hp=s.kind==='skill'?0:wall.hp-1
-      const data={op:'update',t,players:[],stop:s.id,action:'wall'}
+      const hp=s.kind==='attack'?wall.hp-1:0
+      const data={op:'update',t,players:[],action:'wall'}
+      if((f.passed||0)<(moveFor(s.weapon,s.kind).walls||0))f.passed=(f.passed||0)+1
+      else{this.flights.delete(s.id);data.stop=s.id}
       this.updateTiles([{...wall,hp}],users,data,t)
       if(info.target)data.target=info.target
       const msg=JSON.stringify(data)
@@ -188,7 +189,7 @@ export class Fleet {
       Object.assign(p,openSpot(this.tiles,p.x))
       p.vy=0;p.grounded=true;p.jumps=0;p.leap=null;p.force=null
     }
-    p.name=who.name
+    p.name=who.name;p.focus=p.chain=null
     p.score=Math.max(p.score,this.store.scores.get(who.tag)||0)
     steer(p,0,t)
     ws.serializeAttachment({tag:who.tag,until:who.until,p,last:0,period:t,count:0})
@@ -233,9 +234,15 @@ export class Fleet {
       others.push(info.target)
     }
     if(m.a==='build'||m.a==='chip'){
-      const b=this.edit(p,others,m,info.tag)
-      if(b)changes.push(b)
-      else ok=false
+      const seen=new Set()
+      for(const [i,j] of [[m.i,m.j],...(m.more||[])]){
+        const key=tileKey(i,j)
+        if(seen.has(key))continue
+        seen.add(key)
+        const b=this.edit(p,others,{a:m.a,i,j},info.tag)
+        if(b)changes.push(b)
+      }
+      ok=changes.length>0
     }else if(m.a==='release'||m.a==='practice'){
       this.holds.delete(p.id)
       if(m.a==='practice'){
@@ -245,14 +252,23 @@ export class Fleet {
       }
     }else if(m.a==='move')steer(p,m.x,t)
     else if(m.a==='dash')ok=dash(p,m.x,t)
+    else if(m.a==='drop')ok=drop(p)
+    else if(m.a==='focus'){
+      this.holds.delete(p.id)
+      ok=focus(p,t)
+    }else if(m.a==='cancel')p.focus=null
     else if(m.a==='equip')ok=equip(p,m.weapon)
     else{
-      if(m.a==='skill'||m.a==='ultimate')this.holds.delete(p.id)
-      ok=begin(p,m.a,others,t)
+      if(m.a==='skill'||m.a==='ultimate'||m.a==='rush')this.holds.delete(p.id)
+      ok=m.a==='rush'?rush(p,m.x,t):begin(p,m.a,others,t)
+      if(!ok&&m.a==='skill'&&p.focus){
+        // A rejected release must still clear the charge on every screen.
+        p.focus=null;m.a='cancel';ok=true
+      }
       if((repeat||(m.a==='attack'&&m.hold===true))&&p.hp&&p.ready>t){
         this.holds.set(p.id,{socket:ws,at:p.ready,until:repeat?.until??Math.min(t+STRIDE,info.until)})
       }
-      if(ok&&m.a!=='jump'){
+      if(ok&&m.a!=='jump'&&m.a!=='cancel'){
         shot=launch(p,repeat?'auto':m.n)
         if(shot)this.flights.set(shot.id,{shot,hit:new Set()})
         else{
@@ -284,7 +300,7 @@ export class Fleet {
     if(repeat)data.auto=true
     else data.ack=info.last
     if(shot)data.shot=shot
-    if(!ok&&m.a==='build')data.blocked=true
+    if(!ok&&m.a==='build'&&!m.more)data.blocked=true
     if(changes.length)this.updateTiles(changes,[{socket:ws,info,p},...users],data,t)
     if(data.players===changed)ws.serializeAttachment(info)
     if(!users.length)data.target=info.target||null
@@ -299,6 +315,7 @@ export class Fleet {
     const info=ws.deserializeAttachment()
     if(info?.p&&!info.replaced){
       const p=pose(info.p,t,this.tiles)
+      p.focus=p.chain=null
       steer(p,0,t)
       this.holds.delete(p.id)
       this.recent.set(info.tag,{p,until:t+45000})

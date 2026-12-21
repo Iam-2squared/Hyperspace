@@ -79,7 +79,7 @@
   </main>
 </section>
 <section id="arena" hidden>
-  <canvas id="field" aria-label="方眼をタップして2×2マスのブロックを設置。黄色のマイナス印がある自分のブロックは1回、相手のブロックは2回タップで破壊"></canvas>
+  <canvas id="field" aria-label="方眼をタップして2×2マスのブロックを設置。移動中は長押しで連続設置。黄色のマイナス印がある自分のブロックは1回、相手のブロックは2回タップで破壊"></canvas>
   <header id="top">
     <button id="rank" class="square" aria-label="キルランキング"><svg><use href="#cup"/></svg><b id="myKills">0</b></button>
     <div class="stats"><span id="count" aria-label="参加人数"><svg><use href="#people"/></svg><strong id="online">1</strong></span><span class="coords"><i>X</i><b id="x">0</b><i>Y</i><b id="y">0</b></span></div>
@@ -89,7 +89,10 @@
   <div id="message" hidden role="status"></div>
   <div id="ko" hidden><strong>K.O.</strong><span id="respawn"></span></div>
   <div id="controls">
-    <div id="pad" aria-label="左右移動スティック"><i></i><i></i><span id="thumb"></span></div>
+    <div id="pad" aria-label="左右移動、同じ方向に2回でダッシュ、3回で雷閃。空中で下に倒すと急降下">
+      <i></i><i></i><span id="rushMeter" aria-hidden="true"><svg><use href="#arts"/></svg><b id="rushTime"></b></span>
+      <span id="dropMark" aria-hidden="true"></span><span id="thumb"></span>
+    </div>
     <div id="actions">
       <button class="action" id="skill" aria-label="技、満タン時はダブルタップで必殺技"><span class="charge"></span><span class="cool"></span><svg><use href="#flying"/></svg><b>技</b></button>
       <button class="action" id="jump" aria-label="ジャンプ"><svg><use href="#jumpSign"/></svg><b>ジャンプ</b><span class="jumps" aria-hidden="true"><i></i><i></i></span></button>
@@ -110,16 +113,16 @@
    <button class="line" id="practice"><svg><use href="#strike"/></svg>練習用の的<span>オフ</span></button>
    <div id="vision" role="group" aria-label="表示範囲"><b>視野</b><button data-zoom="near">近め</button><button data-zoom="wide" aria-pressed="true">広め</button><button data-zoom="far">最広</button></div>
    <div id="guide">
-     <p>空中でもう一度押すと二段ジャンプ。左の丸を同じ方向へ素早く2回倒すとダッシュ。</p>
-     <p>方眼をタップして2×2マスの足場を設置。黄色い「−」がある自分の足場は1回、相手の足場は2回タップで壊せます。通常攻撃は2発、大槌と技は1発で破壊。</p>
-     <p>体力バーの横で武器を変更。技は前方へ飛び、金色の輪が一周したらダブルタップで必殺技が出ます。</p>
-     <small>左右 A・D ／ ← →　ジャンプ Space・↑<br>攻撃 J　技 K　武器 1〜8　地図 M　順位 R</small>
+     <p><b>移動</b>　左の丸の左右を同じ方向に2回タップでダッシュ。3回で突進攻撃「雷閃」。空中で下に倒すと急降下、もう一度ジャンプで二段跳び。</p>
+     <p><b>建築</b>　方眼に触れると2×2の足場を設置。移動しながら別の指で長押しするか、なぞると連続で置けます。「−」の付いた自分の足場は1回、相手の足場は2回タップで撤去。</p>
+     <p><b>技</b>　タップで発射。長押しで0.5秒後に強化、1秒で最大。離すと発射します。金色の輪が一周したらダブルタップで必殺技。</p>
+     <small>移動 A・D ／ ← →　急降下 S・↓<br>ジャンプ Space・↑　攻撃 J　技 K<br>武器 1〜8　地図 M　順位 R</small>
    </div>
    <button id="leave" class="primary"><svg><use href="#home"/></svg>ロビーに戻る</button>
  </div>
  <div id="armory" hidden>
    <div id="loadout" role="group" aria-label="武器を選択"></div>
-   <p class="hint">タップで装備　／　数字キー 1〜8 でも切り替え</p>
+   <p class="hint">タップで装備　／　技を1秒長押しで最大チャージ</p>
  </div>
  <div id="ranking" hidden>
    <div class="tableHead"><span>順位</span><span>参加中のプレイヤー</span><span>累計キル</span></div>

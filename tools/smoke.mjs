@@ -266,4 +266,83 @@ try{
   assert.ok(traffic.get(builder).filter(m=>m.auto&&m.by===welcome.id).length>=5)
   assert.deepEqual(errors,[])
   console.log('Four new weapons, projectiles, repeat attack traffic and release OK')
+
+  const multi=await builder.context().newCDPSession(builder)
+  const fingers=(type,...touchPoints)=>multi.send('Input.dispatchTouchEvent',{type,touchPoints})
+  const pt=async(id,selector,offset=0)=>{
+    const r=await builder.locator(selector).boundingBox()
+    return {id,x:r.x+r.width/2+offset,y:r.y+r.height/2}
+  }
+  const run=await pt(11,'#pad',36),brush={id:12,x:291,y:287}
+  const buildStart=traffic.get(q).length,origin=Number(await builder.textContent('#x'))
+  const initialRequests=requests.get(builder).length
+  await fingers('touchStart',run)
+  await fingers('touchStart',run,brush)
+  await builder.waitForTimeout(1050)
+  await fingers('touchEnd')
+  await builder.waitForTimeout(280)
+  const strokes=traffic.get(q).slice(buildStart).filter(m=>m.by===welcome.id&&m.action==='build')
+  const row=strokes.flatMap(m=>m.tiles)
+  assert.ok(row.length>=5&&strokes.some(m=>m.players[0].mx===1))
+  assert.ok(row.every((b,k)=>b.i===row[0].i+k&&b.j===row[0].j&&b.hp===2))
+  assert.ok(Number(await builder.textContent('#x'))>origin+9)
+  assert.ok(!traffic.get(q).slice(buildStart).some(m=>m.action==='chip'))
+  const swipe=traffic.get(q).length
+  await fingers('touchStart',{id:13,x:40,y:163})
+  await fingers('touchMove',{id:13,x:335,y:163})
+  await fingers('touchEnd')
+  await builder.waitForTimeout(170)
+  assert.ok(traffic.get(q).slice(swipe).some(m=>m.action==='build'&&m.tiles.length>=5))
+  console.log('Running with a stationary building finger, continuous placement and batched swipe OK')
+
+  const leftPad=await pt(14,'#pad',-35)
+  const chainStart=traffic.get(q).length
+  for(let k=0;k<3;k++){
+    await fingers('touchStart',leftPad)
+    await fingers('touchEnd')
+    await builder.waitForTimeout(55)
+  }
+  await builder.waitForSelector('#pad.recover')
+  const chain=traffic.get(q).slice(chainStart)
+  assert.equal(chain.filter(m=>m.action==='dash').length,1)
+  assert.equal(chain.filter(m=>m.action==='rush'&&m.shot.kind==='rush'&&m.shot.face===-1).length,1)
+  await builder.tap('#jump')
+  await builder.waitForSelector('#pad.airborne')
+  const down=await pt(15,'#pad')
+  down.y+=35
+  await fingers('touchStart',down);await fingers('touchEnd')
+  await builder.waitForTimeout(240)
+  assert.ok(traffic.get(q).some(m=>m.action==='drop'&&m.by===welcome.id&&m.players[0].dive))
+  await waitFor(builder,'y','0')
+  console.log('Triple-tap rush, direction, cooldown and airborne dive OK')
+
+  await builder.keyboard.press('8')
+  const key=await pt(16,'#skill')
+  const chargeStart=sent.get(builder).length
+  await fingers('touchStart',key)
+  await builder.waitForSelector('#skill.full')
+  await builder.waitForTimeout(180)
+  assert.equal(sent.get(builder).length-chargeStart,1)
+  await fingers('touchEnd')
+  await builder.waitForSelector('#skill.cooling')
+  await builder.waitForTimeout(150)
+  assert.equal(sent.get(builder).length-chargeStart,2)
+  assert.ok(traffic.get(q).some(m=>m.shot?.kind==='full'&&m.shot.weapon==='staff'))
+  await builder.waitForSelector('#skill:not(.cooling)')
+  await builder.keyboard.down('k')
+  await builder.waitForTimeout(655)
+  await builder.keyboard.up('k')
+  await builder.waitForTimeout(175)
+  assert.ok(traffic.get(q).some(m=>m.shot?.kind==='power'))
+  await builder.waitForSelector('#skill:not(.cooling)')
+  const cancelStart=traffic.get(q).length
+  await fingers('touchStart',key)
+  await builder.waitForSelector('#skill.focusing')
+  await fingers('touchCancel')
+  await builder.waitForTimeout(320)
+  const canceled=traffic.get(q).slice(cancelStart)
+  assert.ok(canceled.some(m=>m.action==='cancel')&&!canceled.some(m=>m.shot))
+  assert.equal(requests.get(builder).length,initialRequests)
+  assert.deepEqual(errors,[])
+  console.log('Touch and keyboard charge tiers, cancellation and two-frame hold OK')
 }finally{await browser?.close();server.kill()}

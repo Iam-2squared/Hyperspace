@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   RUN,LEAP,APEX,STRIDE,CHARGE,SKILL,REVIVE,DASH,BURST,weapons,ultimate,
+  RUSH_CD,TAP_WINDOW,WINDUP,HALF,FULL,rush,focus,drop,chargeLevel,
   createFighter,pose,steer,dash,equip,begin,strike,validCommand,distance,launch,contact,impact,shotX
 } from '../src/battle.js'
 import {Fleet} from '../server/fleet.js'
@@ -745,4 +746,143 @@ test('two fast taps before a network reply send build then remove, never two bui
   assert.ok(room.tiles.get('4,1').mine)
   emit({op:'update',by:p.id,ack:2,action:'chip',tiles:[{...b,hp:0}]})
   assert.equal(room.tiles.size,0)
+})
+
+test('a third directional tap chains a single forward attack with an independent cooldown',()=>{
+  for(const side of [-1,1]){
+    const {p}=setup()
+    assert.ok(!rush(p,side,start))
+    assert.ok(dash(p,side,start))
+    const q=pose(p,start+120)
+    assert.ok(!rush(q,-side,q.t))
+    assert.ok(rush(q,side,q.t))
+    assert.ok(!rush(q,side,q.t))
+    assert.equal(q.rushAt,q.t+RUSH_CD)
+    assert.equal(q.skillAt,0)
+    assert.equal(q.swing.kind,'rush')
+    assert.equal(launch(q,4).face,side)
+    assert.equal(pose(q,q.t+300).x,side*(104+256))
+    assert.ok(dash(q,side,q.t+600))
+    assert.equal(rush(q,side,q.t+650),false)
+    assert.ok(dash(q,side,q.rushAt))
+    assert.equal(rush(q,side,q.rushAt+TAP_WINDOW+100),false)
+    assert.ok(dash(q,side,q.rushAt+600))
+    steer(q,-side,q.rushAt+640)
+    steer(q,side,q.rushAt+660)
+    assert.equal(rush(q,side,q.rushAt+680),false)
+  }
+  assert.ok(!validCommand({n:1,a:'rush',x:0}))
+  const {room,clients:[a,b],send}=party(2)
+  send(a,'rush',{x:1})
+  assert.equal(room.flights.size,0)
+  send(a,'dash',{x:1})
+  send(a,'rush',{x:1})
+  const shot=b.out.at(-1).shot
+  assert.equal(shot.kind,'rush')
+  room.advance(shot.end+200)
+  assert.equal(b.info.p.hp,78)
+  assert.equal(room.timer,null)
+})
+
+test('dive is airborne only and respects platforms, double jumps and cooldowns',()=>{
+  const {p}=setup()
+  assert.ok(!drop(p))
+  assert.ok(begin(p,'jump',[],start))
+  const air=pose(p,start+170)
+  assert.ok(drop(air))
+  assert.ok(!drop(air))
+  assert.equal(air.jumps,1)
+  const tiles=new Map([['0,0',{i:0,j:0,hp:2}]])
+  const landing=pose(air,air.t+60,tiles)
+  assert.equal(landing.y,BLOCK)
+  assert.ok(landing.grounded&&!landing.dive)
+  assert.equal(landing.jumps,0)
+  assert.ok(begin(air,'jump',[],air.t))
+  assert.equal(air.jumps,2)
+  assert.ok(!air.dive&&air.vy>0)
+  assert.equal(pose(air,air.t+LEAP*2).y,0)
+})
+
+test('all eight weapons charge on server time, consuming no ultimate gauge',()=>{
+  const names=new Set()
+  for(const [key,w] of Object.entries(weapons)){
+    names.add(w.chargedArt)
+    for(const [ms,level,kind,cd] of [[HALF-1,0,'skill',SKILL],[HALF,1,'power',820],[FULL-1,1,'power',820],[FULL,2,'full',1100]]){
+      const {p}=setup()
+      equip(p,key)
+      assert.ok(focus(p,start+WINDUP))
+      assert.ok(!focus(p,start+WINDUP+10))
+      assert.ok(!begin(p,'attack',[],start+300))
+      assert.equal(chargeLevel(p,start+ms),level)
+      assert.ok(begin(p,'skill',[],start+ms))
+      const shot=launch(p,1)
+      assert.equal(shot.kind,kind)
+      assert.equal(p.focus,null)
+      assert.equal(p.skillAt,start+ms+cd)
+      assert.ok(!focus(p,p.skillAt-1))
+      assert.equal(p.goldAt,start+CHARGE)
+      assert.ok(w.full.damage>w.power.damage&&w.power.damage>w.skill.damage)
+      assert.ok(w.full.reach>w.power.reach&&w.power.reach>w.skill.reach)
+      assert.ok(w.full.walls>w.power.walls)
+    }
+  }
+  assert.equal(names.size,8)
+  for(const kind of ['power','full'])assert.ok(!validCommand({a:kind,n:1}))
+})
+
+test('cancel, switching weapons, and releasing a skill leave no stuck focus on other screens',()=>{
+  const {room,clients:[a,b],send}=party(2)
+  send(a,'attack',{hold:true})
+  send(a,'focus')
+  assert.equal(room.holds.size,0)
+  assert.ok(b.out.at(-1).players[0].focus)
+  send(a,'cancel')
+  assert.equal(b.out.at(-1).players[0].focus,null)
+  send(a,'focus')
+  send(a,'equip',{weapon:'staff'})
+  assert.equal(b.out.at(-1).players[0].focus,null)
+  send(a,'focus')
+  a.info.p.ready=Date.now()+350
+  send(a,'skill')
+  assert.equal(b.out.at(-1).players[0].focus,null)
+  assert.equal(room.flights.size,0)
+  assert.equal(room.timer,null)
+})
+
+test('full sword skill passes two walls, hits each player once and stops at the next wall',()=>{
+  const {room,clients:[a,b,c],send}=party(3)
+  b.info.p.x=300;c.info.p.x=550
+  send(a,'build',{i:2,j:0,more:[[3,0],[6,0]]})
+  send(a,'focus',{t:0})
+  assert.ok(a.info.p.focus.t>Date.now()-2000)
+  a.info.p.focus.t-=FULL
+  send(a,'skill')
+  const shot=b.out.at(-1).shot
+  assert.equal(shot.kind,'full')
+  room.advance(shot.end+20)
+  assert.equal(b.info.p.hp,60)
+  assert.equal(c.info.p.hp,100)
+  assert.equal(room.tiles.size,0)
+  assert.equal(b.out.filter(m=>m.action==='wall').length,3)
+  assert.equal(b.out.filter(m=>m.stop===shot.id).length,1)
+  assert.equal(room.timer,null)
+})
+
+test('building strokes validate every cell and share a single placement update while moving',()=>{
+  const {room,clients:[a,b],send}=party(2)
+  for(const more of [null,{},['1,2'],[[150,2]],[[1,-1]],[[0,2.5]],[[2,2,2]],Array(8).fill([1,2])])
+    assert.ok(!validCommand({a:'build',i:4,j:3,n:1,more}))
+  assert.ok(!validCommand({a:'chip',i:4,j:3,n:1,more:[[2,2]]}))
+  send(a,'move',{x:1})
+  send(b,'build',{i:4,j:3})
+  const length=b.out.length
+  send(a,'build',{i:3,j:3,more:[[1,0],[4,3],[5,3],[5,3],[6,3]]})
+  assert.equal(b.out.length,length+1)
+  assert.deepEqual(b.out.at(-1).tiles.map(b=>b.i),[3,5,6])
+  assert.equal(a.info.p.mx,1)
+  assert.equal(room.store.owners.get('4,3'),b.info.tag)
+  assert.equal(room.store.owners.get('5,3'),a.info.tag)
+  send(a,'chip',{i:5,j:3})
+  assert.ok(!room.tiles.has('5,3'))
+  assert.ok(room.tiles.has('4,3'))
 })

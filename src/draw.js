@@ -1,5 +1,5 @@
 import {BLOCK,EDGE,LIMIT,onMap,tileKey,touches} from './terrain.js'
-import {clamp,CELL,moveFor,ultimate,shotX} from './battle.js'
+import {clamp,CELL,moveFor,ultimate,shotX,FULL,chargeLevel,weapons} from './battle.js'
 import {edgeNames} from './overview.js'
 const INK='#0c0d0f',GOLD='#ffcd11',TAU=Math.PI*2
 const sin=Math.sin,cos=Math.cos
@@ -123,9 +123,10 @@ export function renderer(canvas){
         const x=b.i*BLOCK,y=-(b.j+1)*BLOCK
         const occupied=tiles.has(tileKey(b.i,b.j))
         const denied=!occupied&&list.some(p=>p.hp&&touches(b,p))
-        c.save();c.fillStyle=denied||occupied?'#ff653235':'#ffcb1345'
+        const blocked=denied||(occupied&&!preview.painting)
+        c.save();c.fillStyle=blocked?'#ff653235':'#ffcb1345'
         c.fillRect(x,y,BLOCK,BLOCK)
-        c.strokeStyle=denied||occupied?'#c9461b':'#b88500'
+        c.strokeStyle=blocked?'#c9461b':'#b88500'
         c.lineWidth=2.4;c.setLineDash([7,4]);c.strokeRect(x+1,y+1,BLOCK-2,BLOCK-2)
         c.restore()
         if(!occupied){
@@ -253,10 +254,28 @@ export function renderer(canvas){
     const delta=s.correction
     const x=shotX(s,t)+(delta?delta.x*(1-clamp((t-delta.t)/140)):0)
     if(Math.abs(centerX+x*zoom-w*.5)>w*.5+200*zoom)return
-    const d=Math.abs(x-s.x),power=s.kind==='skill'
+    const d=Math.abs(x-s.x),power=s.kind!=='attack'
     c.save();c.translate(x,-s.y-39);c.scale(s.face,1)
     c.globalAlpha=clamp((s.end-t)/48)
     const trail=Math.min(d,power?174:96)
+    if(s.kind==='rush'){
+      const line=[24,-9,-trail*.4,13,-trail*.27,-4,-trail*.79,9,-trail*.65,-7,-d,6]
+      stroke(INK,13,...line);stroke(GOLD,8,...line);stroke('white',2.5,...line)
+      arc(-36,0,68,-1.33,1.22,17,INK)
+      arc(-36,0,65,-1.28,1.17,11,GOLD)
+      arc(-38,0,62,-1.2,1.12,4,'white')
+      c.restore()
+      return
+    }
+    if(s.kind==='power'||s.kind==='full'){
+      const full=s.kind==='full',scale=full?1.42:1.18
+      for(const dir of [-1,1]){
+        poly(full?'#ff8026':'#ffb72f',6,dir*11,-trail*.32,dir*34,-d,dir*9,-trail*.43,dir*20)
+        poly(GOLD,10,dir*9,-trail*.4,dir*26,-trail,dir*13)
+      }
+      if(full)arc(-15,0,56,-1.87,1.87,7,'#ff8e1d')
+      c.scale(scale,scale)
+    }
     if(power){
       // Flat ink contours and a broken gold ribbon make the direction legible.
       poly('#ffd02466',14,0,-trail*.63,-12,-trail*.32,-4,-trail,0,-trail*.24,7,-trail*.64,12)
@@ -362,7 +381,7 @@ export function renderer(canvas){
     const phase=t*.027+(p.id.charCodeAt(0)%5),step=sin(phase)
     const swing=p.swing,kind=swing?.kind
     const part=swing?clamp((t-swing.t)/moveFor(swing.weapon,kind).duration):1
-    const striking=part<1,skill=striking&&kind==='skill',finisher=striking&&kind==='ultimate'
+    const striking=part<1,skill=striking&&kind!=='attack'&&kind!=='ultimate',finisher=striking&&kind==='ultimate'
     const hit=p.hit?1-clamp((t-p.hit)/235):0
     c.save();c.translate(p.x,-p.y)
     if(p.id==='dummy'){
@@ -378,10 +397,33 @@ export function renderer(canvas){
     }
     const face=striking?swing.face:p.face
     const weapon=(striking?swing.weapon:p.weapon)||'sword'
+    if(p.focus){
+      const fill=clamp((t-p.focus.t)/FULL),level=chargeLevel(p,t)
+      const angle=reduced?0:(t-p.focus.t)*.007,r=54-fill*10
+      disk(0,-37,r,level===2?'#ffaf153c':'#ffcf1620')
+      for(let i=0;i<3;i++){
+        const a=angle+i*TAU/3
+        arc(0,-37,r+3,a,a+1.7,4+level,level===2?'#fa7410':GOLD)
+        if(!reduced)for(let j=0;j<4;j++){
+          const u=(t*.002+j/4)%1,rad=r+24*(1-u),theta=a+u*1.65
+          const x=rad*cos(theta),y=-37+rad*sin(theta),k=1.8+fill*3
+          poly(j%2?GOLD:INK,x-k,y,x,y-k*1.6,x+k,y,x,y+k*1.6)
+        }
+      }
+    }
+    if(p.dive&&!reduced)for(const x of [-31,-22,22,31]){
+      poly(Math.abs(x)>25?INK:GOLD,x,-21,x-2,-55,x,-119-Math.abs(x)*sin(t*.04),x+2,-56)
+    }
     const burst=p.force?.burst
     if(burst&&!reduced){
       const u=clamp((t-p.force.t)/p.force.ms)
       c.save();c.scale(Math.sign(p.force.x),1);c.globalAlpha=1-u*u
+      if(p.force.rush){
+        for(const y of [-19,-48]){
+          const path=[8,y,-40,y-11,-31,y,-113,y-8,-98,y+3,-185,y-1]
+          stroke(INK,7,...path);stroke(GOLD,4,...path)
+        }
+      }
       for(let i=0;i<7;i++){
         const y=-8-8*i
         poly(i%2?INK:GOLD,10,y,-27-(i%4+1)*u*32,y-2,-12,y+3)
@@ -494,15 +536,27 @@ export function renderer(canvas){
     const dummy=p.id==='dummy'
     const s=clamp(zoom,.84,1.13),font=13*s
     c.font='800 '+font+'px '+labelFont
-    const width=Math.min(122*s,c.measureText(p.name).width)
+    const width=Math.max(self&&p.focus?72*s:0,Math.min(122*s,c.measureText(p.name).width))
     const x=clamp(centerX+p.x*zoom,width/2+5,w-width/2-5)
     let y=centerY-(p.y+(dummy?65:81))*zoom-18*s
     for(const point of stack){
-      if(Math.abs(x-point.x)<(width+point.width)*.5+8&&Math.abs(y-point.y)<29*s)y=point.y-29*s
+      if(Math.abs(x-point.x)<(width+point.width)*.5+8&&Math.abs(y-point.y)<point.gap)y=point.y-point.gap
     }
     if(y<10)return
-    stack.push({x,y,width})
+    stack.push({x,y,width,gap:(self&&p.focus?53:29)*s})
     if(self){
+      if(p.focus){
+        const u=clamp((t-p.focus.t)/FULL)
+        c.save();c.translate(x,y-16*s);c.scale(s,s)
+        if(u===1){
+          c.fillStyle=INK;c.beginPath();c.roundRect(-35,-17,70,20,5);c.fill()
+          text(weapons[p.weapon].chargedArt,0,-7,11,GOLD,0,65)
+        }
+        c.fillStyle=INK;c.fillRect(-35,-3,70,7)
+        c.fillStyle='white';c.fillRect(-33,-1.5,66,4)
+        c.fillStyle=u===1?'#ff9025':GOLD;c.fillRect(-33,-1.5,66*u,4)
+        c.fillStyle=INK;c.fillRect(-1,-2,2,5);c.restore()
+      }
       poly(INK,x-6*s,y+10*s,x+6*s,y+10*s,x,y+17*s)
       poly(GOLD,x-3.8*s,y+11*s,x+3.8*s,y+11*s,x,y+15*s)
     }else{
@@ -546,7 +600,7 @@ export function renderer(canvas){
   return {
     reset(){camera=preview=null;targets=[];fragments=[];last=lead=rise=w=0},
     point,
-    hover(x,y){preview=x==null?null:{x,y}},
+    hover(x,y,painting=false){preview=x==null?null:{x,y,painting}},
     terrain(tiles,time){
       let sound
       for(const b of tiles){

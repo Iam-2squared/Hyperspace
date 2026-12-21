@@ -1,5 +1,5 @@
 import {EDGE,boundX,inside,tileKey} from './terrain.js'
-import {STRIDE,clamp,pose,steer,begin,launch,dash,equip,shotX} from './battle.js'
+import {STRIDE,clamp,pose,steer,begin,launch,dash,rush,focus,drop,equip,shotX} from './battle.js'
 
 // Predict the server time at which an input arrives. Wall-clock adjustments
 // and periodic ping corrections must never restart an in-progress jump.
@@ -59,8 +59,11 @@ export function world(events){
     if(m.a==='move')steer(next,m.x,t)
     else if(m.a==='equip')equip(next,m.weapon)
     else if(m.a==='dash')dash(next,m.x,t)
+    else if(m.a==='focus')focus(next,t)
+    else if(m.a==='cancel')next.focus=null
+    else if(m.a==='drop')drop(next)
     else if(m.a!=='release'&&m.a!=='practice'&&m.a!=='build'&&m.a!=='chip'){
-      const accepted=begin(next,m.a,others(t),t)
+      const accepted=m.a==='rush'?rush(next,m.x,t):begin(next,m.a,others(t),t)
       if(initial&&accepted&&m.a!=='jump'){
         const shot=launch(next,m.n)
         if(shot)shots.set('local/'+m.n,shot)
@@ -72,9 +75,10 @@ export function world(events){
     if(!me||!ahead||ws?.readyState!==1)return
     const m={a,n:++sequence},t=now()
     if(a==='build'||a==='chip'){m.i=x.i;m.j=x.j}
+    if(a==='build'&&x.more)m.more=x.more
     if(a==='equip')m.weapon=x
     if(a==='attack'&&x===true)m.hold=true
-    if(a==='move'||a==='dash')m.x=x
+    if(a==='move'||a==='dash'||a==='rush')m.x=x
     lastInput=performance.now()
     pending.push({m,t,sent:lastInput})
     ahead=predict(ahead,m,t,true)
@@ -191,13 +195,22 @@ export function world(events){
       retry=setTimeout(connect,e.code===4001?100:Math.min(5500,attempt*1200))
     }
   }
+  function tileCommand({i,j}){
+    return pending.findLast(({m})=>(m.i===i&&m.j===j)||m.more?.some(([x,y])=>x===i&&y===j))?.m
+  }
+  const occupied=b=>tiles.has(tileKey(b.i,b.j))||tileCommand(b)?.a==='build'
   return {
-    get me(){return me},get lastInput(){return lastInput},now,players,tiles,input,
+    get me(){return me},get lastInput(){return lastInput},now,players,tiles,input,occupied,
+    paint(cells){
+      // Strokes can only build. Never turn a repeated sample into a removal.
+      const [first,...rest]=cells.filter(b=>!occupied(b))
+      if(first)input('build',{...first,more:rest.map(b=>[b.i,b.j])})
+    },
     tapTile(tile){
       // A second tap may arrive while the first placement is still in flight.
       // Keep the two intents in wire order, without falling through to rebuild.
       const {i,j}=tile
-      const cmd=pending.findLast(({m})=>m.i===i&&m.j===j)?.m
+      const cmd=tileCommand(tile)
       if(cmd?.a==='chip'&&tiles.get(tileKey(i,j))?.mine)return
       input(cmd?.a==='build'||tiles.has(tileKey(i,j))?'chip':'build',tile)
     },

@@ -32,6 +32,11 @@ export function sfx(){
       else tone(2900,330,.165,.29,'wind')
     }
     if(a==='dash')tone(1900,90,.17,.55,'wind')
+    if(a==='rush'){tone(5700,135,.24,.68,'wind');tone(1360,78,.31,.17,'triangle')}
+    if(a==='drop')tone(900,120,.15,.31,'wind')
+    if(a==='charge')tone(420,820,.16,.09,'triangle')
+    if(a==='max'){tone(820,1240,.28,.09);tone(1240,1860,.22,.06)}
+    if(a==='blast'){tone(4200,160,.49,.54,'wind');tone(315,55,.38,.2,'triangle')}
     if(a==='skill'){tone(3900,250,.43,.46,'wind');tone(weapon==='spear'?1280:880,360,.28,.08,'triangle')}
     if(a==='ultimate'){tone(150,39,.65,.4,'triangle');tone(5200,180,.7,.65,'wind')}
     if(a==='jump')tone(245,720,.23,.12)

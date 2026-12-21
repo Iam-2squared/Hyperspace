@@ -63,6 +63,13 @@ input::placeholder{color:#96999e;font-weight:500}
 #pad i{position:absolute;width:13%;aspect-ratio:1;border:solid #121416;border-width:0 0 3px 3px;transform:rotate(45deg);left:10%}
 #pad i:nth-child(2){left:auto;right:10%;transform:rotate(225deg)}
 #pad:before{content:"";width:66%;height:2px;position:absolute;background:#b5bbc1}
+#rushMeter{position:absolute;top:4%;height:20%;min-width:20%;padding:0 4px;display:flex;align-items:center;justify-content:center;border-radius:20px;pointer-events:none;background:var(--lemon);font-size:calc(var(--unit)*.16);font-variant-numeric:tabular-nums}
+#rushMeter svg{height:78%;width:auto;aspect-ratio:1}
+#pad.combo #rushMeter{background:var(--ink);color:var(--lemon);box-shadow:0 0 0 3px var(--lemon)}
+#pad.recover #rushMeter{background:#e3e6eb}
+#pad.recover #rushMeter svg{display:none}
+#pad:not(.airborne) #dropMark{display:none}
+#pad.airborne #dropMark{position:absolute;bottom:11%;width:10%;aspect-ratio:1;border:solid;border-width:0 3px 3px 0;transform:rotate(45deg);pointer-events:none}
 #thumb{position:relative;width:44%;aspect-ratio:1;background:var(--ink);border-radius:50%;pointer-events:none}
 #actions{position:absolute;bottom:var(--low);right:max(var(--right),3vw);width:calc(2.62*var(--unit));height:calc(2.32*var(--unit));pointer-events:none}
 .action{position:absolute;pointer-events:auto;gap:1px;flex-direction:column;border-radius:50%;height:var(--unit);width:var(--unit);font-size:calc(var(--unit)*.154);border:2.4px solid var(--ink);background:white;isolation:isolate;line-height:1.15}
@@ -78,6 +85,10 @@ input::placeholder{color:#96999e;font-weight:500}
 .cooling .cool{display:block}
 .charged .charge{background:#ffc400}
 #skill.charged{background:#fff8d5}
+#skill.focusing{background:linear-gradient(to top,#ffcf18 var(--fill),#fff8e6 var(--fill))}
+#skill.full{background:var(--lemon);box-shadow:inset 0 0 0 3px white,0 0 15px #ffb500bd}
+#skill.full b{letter-spacing:.05em;font-weight:1000}
+#guide b{font-weight:900;border-bottom:3px solid var(--lemon)}
 .action.active,#attack.active{scale:.93}
 #statusBar{position:absolute;left:50%;transform:translateX(-50%);bottom:var(--base);display:flex;align-items:center;gap:12px;width:clamp(232px,65vw,376px)}
 #health{position:relative;flex:1;display:flex;align-items:center;background:#e3e3e3;border:2px solid var(--ink);height:30px;border-radius:10px;overflow:hidden;isolation:isolate;padding:0 10px}
