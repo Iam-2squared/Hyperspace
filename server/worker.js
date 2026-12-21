@@ -81,7 +81,7 @@ export default {
   async fetch(req,env){
     const url=new URL(req.url)
     if(url.pathname==='/api/health'&&req.method==='GET')
-      return reply({game:'STICK BATTLE',version:'3.3.0',configured:!!(env.KGS_AUTH&&env.KGS_HYPERSPACE_INTEGRATION_SECRET),world:!!env.FLEET})
+      return reply({game:'STICK BATTLE',version:'3.4.0',configured:!!(env.KGS_AUTH&&env.KGS_HYPERSPACE_INTEGRATION_SECRET),world:!!env.FLEET})
     if(url.pathname==='/api/world'){
       if(req.method!=='GET'||req.headers.get('Origin')!==url.origin||req.headers.get('Upgrade')?.toLowerCase()!=='websocket')
         return error('Forbidden',403)
@@ -90,7 +90,12 @@ export default {
         if(who instanceof Response)return who
         // One namespace and a single object for all eligible KGS cohorts.
         const room=env.FLEET.getByName('stick-battle-global')
-        const player={name:who.name,tag:who.id.slice(-32),until:who.until}
+        // The world uses only a game-specific, opaque owner key. Neither
+        // the KGS member id nor the session token belongs in saved terrain.
+        const bytes=new TextEncoder().encode('stick-battle:builder:'+who.id)
+        const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))
+        const tag=Array.from(digest.subarray(0,16),n=>n.toString(16).padStart(2,'0')).join('')
+        const player={name:who.name,tag,until:who.until}
         return await room.fetch(new Request('https://world.internal/join',{headers:{
           Upgrade:'websocket','X-Crew':encodeURIComponent(JSON.stringify(player))
         }}))

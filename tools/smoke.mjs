@@ -7,14 +7,18 @@ import {chromium} from 'playwright'
 const port=44173,base='http://127.0.0.1:'+port
 const server=spawn(process.execPath,['tools/local.mjs'],{env:{...process.env,PORT:String(port)},stdio:['ignore','pipe','inherit']})
 let browser
-const errors=[],traffic=new Map()
+const errors=[],traffic=new Map(),sent=new Map(),requests=new Map()
 const waitFor=(p,id,value)=>p.waitForFunction(([id,value])=>document.getElementById(id).textContent===value,[id,value],{timeout:6000})
 function observe(p){
   p.setDefaultTimeout(8500)
   p.on('pageerror',e=>errors.push(e.message))
   const packets=[]
-  traffic.set(p,packets)
-  p.on('websocket',socket=>socket.on('framereceived',({payload})=>packets.push(JSON.parse(String(payload)))))
+  traffic.set(p,packets);sent.set(p,[]);requests.set(p,[])
+  p.on('request',r=>{if(r.url().includes('/api/'))requests.get(p).push(new URL(r.url()).pathname)})
+  p.on('websocket',socket=>{
+    socket.on('framereceived',({payload})=>packets.push(JSON.parse(String(payload))))
+    socket.on('framesent',({payload})=>sent.get(p).push(String(payload)))
+  })
 }
 async function join(n){
   const ctx=await browser.newContext({viewport:{width:393,height:852},isMobile:true,hasTouch:true})
@@ -25,6 +29,7 @@ async function join(n){
   assert.equal(await p.isVisible('#arena'),false)
   await p.fill('#number',String(n));await p.fill('#pin','0000');await p.tap('#submit')
   await p.waitForSelector('#arena')
+  assert.deepEqual(requests.get(p),['/api/login'])
   return p
 }
 try{
@@ -40,7 +45,7 @@ try{
   }
   await p.tap('#close');await p.waitForSelector('#menu',{state:'hidden'})
   await p.tap('#weapon')
-  assert.equal(await p.locator('.pick').count(),4)
+  assert.equal(await p.locator('.pick').count(),8)
   await p.tap('[data-key="dual"]')
   assert.equal(await p.textContent('#weapon strong'),'双剣')
   await p.keyboard.press('1')
@@ -48,7 +53,7 @@ try{
   for(const [width,height] of [[320,568],[568,320],[844,390],[1366,768],[768,1024],[393,852]]){
     await p.setViewportSize({width,height})
     await p.waitForTimeout(125)
-    const area=await p.evaluate(()=>['pad','attack','skill','jump','weapon','health','settings'].map(id=>{
+    const area=await p.evaluate(()=>['pad','attack','skill','jump','weapon','health','settings','rank','mapButton'].map(id=>{
       const el=document.getElementById(id),r=el.getBoundingClientRect()
       return {id,w:r.width,x:r.x+r.width/2,y:r.y+r.height/2,ok:r.top>=0&&r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight&&el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}
     }))
@@ -104,6 +109,21 @@ try{
   await p.keyboard.press('3')
   await waitFor(q,'hp','0');await q.waitForSelector('#ko')
   await waitFor(q,'hp','100')
+  await waitFor(p,'myKills','1')
+  await p.waitForTimeout(140)
+  const before=sent.get(p).length
+  await p.tap('#rank');await p.waitForSelector('#rankList li.mine')
+  assert.equal(await p.locator('#rankList li').count(),2)
+  assert.equal(await p.textContent('#rankList li:first-child b'),'1')
+  assert.equal(await p.textContent('#rankList li:first-child strong'),'テスト剣士 1')
+  await p.tap('#close')
+  await p.tap('#mapButton');await p.waitForSelector('#positions .mine')
+  assert.equal(await p.locator('#positions>div').count(),2)
+  assert.ok(await p.locator('#fullMap').evaluate(el=>el.clientWidth>250&&el.clientHeight>120))
+  await p.tap('#close')
+  assert.equal(sent.get(p).length,before)
+  assert.deepEqual(requests.get(p),['/api/login'])
+  console.log('Live ranking, kill score and full map without new requests OK')
   assert.ok(traffic.get(q).some(e=>e.hits?.some(h=>h.ko)))
   assert.ok(traffic.get(q).some(e=>e.action==='equip'&&e.players[0].weapon==='spear'))
   console.log('Flying sword dodge, weapon switch mid-flight, KO and respawn OK')
@@ -167,6 +187,8 @@ try{
   await p.tap('#play');await waitFor(q,'online','2')
   const tab=await p.context().newPage();observe(tab)
   await tab.goto(base);await tab.waitForSelector('#arena')
+  assert.deepEqual(requests.get(tab),[])
+  await waitFor(tab,'myKills','1')
   await p.waitForSelector('#lobby');await waitFor(tab,'online','2')
   await tab.tap('#settings');await tab.tap('#leave')
   await tab.tap('#logout');await tab.waitForSelector('#login')
@@ -213,4 +235,35 @@ try{
   assert.ok(traffic.get(builder).some(m=>m.tiles?.some(b=>b.i===tile&&b.hp===0)))
   assert.deepEqual(errors,[])
   console.log('Shared grid touch placement, wall, platform, double jump, remote break and fall OK')
+  await builder.waitForTimeout(320)
+  const n=traffic.get(q).length
+  await builder.touchscreen.tap(323,355)
+  await builder.waitForTimeout(180)
+  const built=traffic.get(q).slice(n).find(m=>m.action==='build').tiles[0]
+  await builder.reload();await builder.waitForSelector('#arena')
+  const welcome=traffic.get(builder).filter(m=>m.op==='ready').at(-1)
+  assert.ok(welcome.tiles.some(b=>b.mine&&b.i===built.i&&b.j===built.j))
+  await builder.waitForTimeout(220)
+  await builder.touchscreen.tap(196.5+((built.i+.5)*64-welcome.players[0].x)*393/548,469-(built.j+.5)*64*393/548)
+  await builder.waitForTimeout(210)
+  assert.ok(traffic.get(q).slice(n).some(m=>m.tiles?.some(b=>!b.hp&&b.i===built.i&&b.j===built.j)))
+  console.log('One-tap removal of own block after a reload OK')
+  for(const [index,weapon] of ['axe','hammer','star','staff'].entries()){
+    await builder.keyboard.press(String(index+5))
+    await builder.tap('#skill')
+    await builder.waitForSelector('#skill.cooling')
+    await builder.waitForSelector('#skill:not(.cooling)')
+    assert.ok(traffic.get(q).some(m=>m.shot?.weapon===weapon))
+  }
+  await builder.keyboard.press('7')
+  await builder.waitForTimeout(180)
+  const start=sent.get(builder).length
+  await builder.keyboard.down('j')
+  await builder.waitForTimeout(1450)
+  await builder.keyboard.up('j')
+  await builder.waitForTimeout(180)
+  assert.ok(sent.get(builder).length-start<=3)
+  assert.ok(traffic.get(builder).filter(m=>m.auto&&m.by===welcome.id).length>=5)
+  assert.deepEqual(errors,[])
+  console.log('Four new weapons, projectiles, repeat attack traffic and release OK')
 }finally{await browser?.close();server.kill()}

@@ -1,17 +1,17 @@
 import {world} from './world.js'
 import {renderer} from './draw.js'
-import {clamp,SKILL,CHARGE,CELL,weapons} from './battle.js'
-import {tileKey} from './terrain.js'
+import {overview} from './overview.js'
+import {clamp,SKILL,CHARGE,CELL,STRIDE,weapons} from './battle.js'
 import {sfx} from './sound.js'
 const $=id=>document.getElementById(id)
-const audio=sfx(),view=renderer($('field')),menu=$('menu')
+const audio=sfx(),view=renderer($('field')),menu=$('menu'),hud=overview()
 let user=null,locked=false,messageTimer,stick=null,dx=0,previous='',sent=0
 let pendingSkill=0,tapTime=0,attackUntil=0,jumpUntil=0,lastHp=-1,lastStatus=0
 let lastFlick=0,flickDir=0,stickDir=0,selected=null,preferred=null
-let builder=null
+let builder=null,repeating=false
 const keys=new Set(),touches=new Map()
 const armory=Object.keys(weapons)
-const skillIcons={sword:'flying',dual:'orbit',spear:'arts',bow:'wind'}
+const skillIcons={sword:'flying',dual:'orbit',spear:'arts',bow:'wind',axe:'twister',hammer:'quake',star:'orbit',staff:'flame'}
 const doubleTap=240
 const fail=msg=>{$('error').textContent=msg}
 function toast(message,ms=1950){
@@ -26,6 +26,11 @@ function device(){
     try{localStorage.setItem('hyperspace.device',value)}catch{}
   }
   return value
+}
+// A local hint only. The WebSocket upgrade always checks the HttpOnly
+// session with KGS, including on re-entry and renewal.
+function remember(yes){
+  try{localStorage.setItem('stick.resume',yes?'1':'0')}catch{}
 }
 async function api(action,data={}){
   const control=new AbortController(),timer=setTimeout(()=>control.abort(),12000)
@@ -58,16 +63,20 @@ for(const btn of document.querySelectorAll('.sound')){
   }
 }
 function refreshCount(){
-  $('online').textContent=room.count
-  const training=room.players.has('dummy')
+  hud.ranks(room)
+  const training=room.players.has('dummy'),count=String(room.count)
+  if($('online').textContent===count&&$('practice').classList.contains('on')===training&&
+     $('practice').hidden===(room.count!==1))return
+  $('online').textContent=count
   $('practice').hidden=room.count!==1
   $('practice').classList.toggle('on',training)
   $('practice').querySelector('span').textContent=training?'オン':'オフ'
 }
 const room=world({
   ready(){
-    clearInput(false);view.reset();lastStatus=0;lastHp=-1
+    clearInput(false);view.reset();hud.refresh();lastStatus=0;lastHp=-1
     const player=room.players.get(room.me)
+    user={name:player.name};remember(true)
     if(preferred&&preferred!==player.weapon)room.input('equip',preferred)
     showWeapon(preferred||player.weapon||'sword')
     $('homeScreen').hidden=true;$('arena').hidden=false;$('message').hidden=true
@@ -77,10 +86,12 @@ const room=world({
   },
   count:refreshCount,
   terrain(changes,t){
+    hud.refresh()
     const sound=view.terrain(changes,t)
     if(sound)audio.play(sound)
   },
   blocked(){toast('ここにはブロックを置けません',950)},
+  swing(key){if(repeating)audio.play('attack',key)},
   damage(msg){
     if(view.damage(msg,room.now()))audio.play('hit')
     if(msg.by===room.me&&msg.hits.some(h=>h.ko&&h.id!=='dummy'))toast('撃破！　'+room.players.get(room.me).score+' KO')
@@ -88,7 +99,7 @@ const room=world({
   check:()=>api('session'),
   wait(){clearInput(false);if($('arena').hidden)fail('ワールドに接続しています…');else toast('再接続中…',0)},
   replaced(){home('別の画面で参戦しました。')},
-  expired(){user=null;home('ログインの有効期限が切れました。')},
+  expired(){remember(false);user=null;home('ログインの有効期限が切れました。')},
   offline(){home('接続できませんでした。もう一度ワールドに入ってください。')}
 })
 function home(error=''){
@@ -96,6 +107,7 @@ function home(error=''){
   if(menu.open)menu.close()
   $('arena').hidden=true;$('homeScreen').hidden=false
   $('login').hidden=!!user;$('lobby').hidden=!user
+  $('submit').disabled=false
   if(!user)preferred=null
   $('play').disabled=false
   document.body.classList.remove('playing')
@@ -117,7 +129,7 @@ $('login').onsubmit=async e=>{
   $('pin').value='';reveal(false)
   try{
     user=await api('login',auth)
-    audio.play('tap');join()
+    remember(true);audio.play('tap');join()
   }catch(e){fail(e.message)}
   finally{locked=$('submit').disabled=false}
 }
@@ -127,19 +139,26 @@ $('logout').onclick=async()=>{
   locked=$('logout').disabled=$('play').disabled=true
   try{
     await api('logout')
-    user=null;home()
+    remember(false);user=null;home()
   }catch(e){fail(e.message)}
   finally{locked=$('logout').disabled=$('play').disabled=false}
 }
-function openMenu(weapon){
+const titles={options:'設定',armory:'武器を変更',ranking:'キルランキング',atlas:'全体マップ'}
+function openMenu(page){
   if(menu.open||!room.me)return
   clearInput()
-  $('menuTitle').textContent=weapon?'武器を変更':'設定'
-  $('options').hidden=weapon;$('armory').hidden=!weapon
+  menu.dataset.page=page
+  $('menuTitle').textContent=titles[page]
+  for(const key of Object.keys(titles))$(key).hidden=key!==page
   audio.play('tap');menu.showModal()
+  menu.scrollTop=0
+  if(page==='ranking')hud.ranks(room)
+  if(page==='atlas')hud.refresh()
 }
-$('settings').onclick=()=>openMenu(false)
-$('weapon').onclick=()=>openMenu(true)
+$('settings').onclick=()=>openMenu('options')
+$('weapon').onclick=()=>openMenu('armory')
+$('mapButton').onclick=()=>openMenu('atlas')
+$('rank').onclick=()=>openMenu('ranking')
 $('close').onclick=()=>{menu.close();audio.play('tap')}
 function showWeapon(key){
   if(key===selected)return
@@ -191,7 +210,14 @@ menu.onclick=e=>{
   if(e.target===menu&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))menu.close()
 }
 const enabled=()=>room.me&&!menu.open&&!document.hidden
+const attacking=()=>keys.has('j')||[...touches.values()].includes('attack')
+function endRepeat(sync=true){
+  if(!repeating)return
+  repeating=false
+  if(sync)room.input('release')
+}
 function clearInput(sync=true){
+  endRepeat(sync)
   dx=0;stick=null;keys.clear();touches.clear()
   builder=null;view.hover()
   jumpUntil=attackUntil=tapTime=lastFlick=flickDir=stickDir=0;clearTimeout(pendingSkill);pendingSkill=0
@@ -203,9 +229,14 @@ function clearInput(sync=true){
 const pressed=(...list)=>list.some(k=>keys.has(k))?1:0
 function move(force=false){
   const x=clamp(dx+pressed('d','arrowright')-pressed('a','arrowleft'),-1,1)
-  const n=performance.now(),ix=Math.round(x*50)/50
-  if(ix===previous&&(!ix||n-sent<465))return
-  if(!force&&n-sent<52&&ix&&previous&&Math.sign(ix)===Math.sign(previous))return
+  const n=performance.now()
+  let ix=Math.round(x*16)/16
+  // Suppress thumb jitter, but never defer starting, reversing or stopping.
+  if(ix&&previous&&Math.sign(ix)===Math.sign(previous)){
+    if(Math.abs(x-previous)<.048)ix=previous
+    if(!force&&n-sent<95&&ix!==previous)return
+  }
+  if(ix===previous&&(!(ix||repeating)||n-room.lastInput<STRIDE-800))return
   if(previous===''&&!ix){previous=0;return}
   room.input('move',ix);previous=ix;sent=n
 }
@@ -230,28 +261,26 @@ const pad=$('pad')
 const field=$('field')
 field.onpointerdown=e=>{
   if(!enabled()||e.button!==0||builder!==null||!room.self(room.now())?.hp)return
-  if(!view.point(e.clientX,e.clientY))return
+  const tile=view.point(e.clientX,e.clientY)
+  if(!tile)return
   e.preventDefault()
-  builder=e.pointerId
-  field.setPointerCapture(builder)
+  builder={id:e.pointerId,tile,x:e.clientX,y:e.clientY}
+  field.setPointerCapture(builder.id)
   view.hover(e.clientX,e.clientY)
 }
 field.onpointermove=e=>{
-  if(enabled()&&(e.pointerId===builder||(builder===null&&e.pointerType==='mouse')))
+  if(enabled()&&(e.pointerId===builder?.id||(builder===null&&e.pointerType==='mouse')))
     view.hover(e.clientX,e.clientY)
 }
 field.onpointerleave=()=>{if(builder===null)view.hover()}
 field.onpointercancel=field.onlostpointercapture=e=>{
-  if(e.pointerId===builder){builder=null;view.hover()}
+  if(e.pointerId===builder?.id){builder=null;view.hover()}
 }
 field.onpointerup=e=>{
-  if(e.pointerId!==builder)return
+  if(e.pointerId!==builder?.id)return
+  const tile=Math.hypot(e.clientX-builder.x,e.clientY-builder.y)<10?builder.tile:view.point(e.clientX,e.clientY)
   builder=null;view.hover()
-  if(!enabled()||!room.self(room.now())?.hp)return
-  const tile=view.point(e.clientX,e.clientY)
-  if(!tile)return
-  const filled=room.tiles.has(tileKey(tile.i,tile.j))
-  room.input(filled?'chip':'build',tile)
+  if(enabled()&&tile&&room.self(room.now())?.hp)room.tapTile(tile)
 }
 pad.onpointerdown=e=>{
   if(!enabled()||stick!==null)return
@@ -272,11 +301,14 @@ function action(a,buffer=true){
     return
   }
   if(a==='attack'){
+    if(repeating)return
     if(t<p.ready||pendingSkill){if(buffer)attackUntil=t+82;return}
-    attackUntil=0;room.input(a);audio.play(a,p.weapon)
+    repeating=!buffer&&!attackUntil&&attacking()
+    attackUntil=0;room.input(a,repeating);audio.play(a,p.weapon)
     return
   }
   if(t<p.skillAt)return
+  endRepeat()
   const cast=kind=>{
     pendingSkill=0
     if(!enabled())return
@@ -298,6 +330,7 @@ function action(a,buffer=true){
 function activeButton(id,on){
   $(id).classList.toggle('active',on)
   if(on)action(id)
+  else if(id==='attack'&&!attacking())endRepeat()
 }
 for(const button of $('actions').children){
   const id=button.id
@@ -317,14 +350,17 @@ const controls={j:'attack',k:'skill',' ':'jump',w:'jump',arrowup:'jump'}
 document.addEventListener('keydown',e=>{
   if(e.metaKey||e.ctrlKey||e.altKey)return
   const k=e.key.toLowerCase()
-  if(room.me&&(!menu.open||!$('armory').hidden)&&/^[1-4]$/.test(k)){
+  if(room.me&&(!menu.open||!$('armory').hidden)&&/^[1-8]$/.test(k)){
     e.preventDefault();if(!e.repeat)choose(armory[Number(k)-1]);return
   }
+  const page={r:'ranking',m:'atlas',e:'armory'}[k]
+  if(page&&!e.repeat&&menu.open&&menu.dataset.page===page){e.preventDefault();menu.close();return}
   if(!enabled())return
+  if(page&&!e.repeat){e.preventDefault();openMenu(page);return}
   if(!['arrowleft','arrowright','arrowup','w','a','d','j','k',' ','escape','e'].includes(k))return
   e.preventDefault()
   if(e.repeat)return
-  if(k==='escape'||k==='e'){openMenu(k==='e');return}
+  if(k==='escape'){openMenu('options');return}
   keys.add(k)
   if(controls[k])activeButton(controls[k],true)
   else{move();flick(k==='a'||k==='arrowleft'?-1:1)}
@@ -376,13 +412,25 @@ function loop(time){
     move()
     const now=room.now()
     if(jumpUntil>=now)action('jump',false)
-    if(!pendingSkill&&(attackUntil>=now||keys.has('j')||[...touches.values()].includes('attack')))action('attack',false)
+    if(!pendingSkill&&!repeating&&(attackUntil>=now||attacking()))action('attack',false)
   }
   const t=room.now(),list=room.frames(t)
-  view.draw(list,t,room.projectiles(t),room.tiles)
+  const area=view.draw(list,t,room.projectiles(t),room.tiles)
+  hud.update(list,room.tiles,area,time)
   if(time-lastStatus>30){status(list[0],t);lastStatus=time}
 }
 requestAnimationFrame(loop)
-api('session').then(profile=>{user=profile;join()}).catch(e=>{
-  if(e.status!==401)fail(e.message)
-}).finally(()=>{$('submit').disabled=false})
+async function start(){
+  let resume
+  try{
+    resume=localStorage.getItem('stick.resume')??(localStorage.getItem('hyperspace.device')?'1':'0')
+  }catch{}
+  if(resume==='1'){room.open();return}
+  if(resume==null){
+    // Browsers with disabled storage may still have a valid session cookie.
+    try{user=await api('session');join();return}
+    catch(e){if(e.status!==401)fail(e.message)}
+  }
+  $('submit').disabled=false
+}
+start()

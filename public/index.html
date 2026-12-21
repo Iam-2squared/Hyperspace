@@ -34,6 +34,15 @@
  <symbol id="jumpSign" viewBox="0 0 40 40"><path d="m5 23 15-15 15 15M10 32l10-10 10 10" stroke-width="5"/></symbol>
  <symbol id="arts" viewBox="0 0 40 40"><path d="M32 1 14 18l8 1-16 20 24-23-9-1Z" fill="currentColor"/><path d="M5 27A17 17 0 0 1 19 4m16 9a17 17 0 0 1-14 23" stroke-width="3"/></symbol>
  <symbol id="heart" viewBox="0 0 24 24"><path fill="currentColor" d="M12 21 3 12C-2 4 7 0 12 6 17 0 26 4 21 12Z"/></symbol>
+ <symbol id="cup" viewBox="0 0 24 24"><path d="M6 3h12v6a6 6 0 0 1-12 0ZM6 5H2v2q0 5 5 5M18 5h4v2q0 5-5 5M12 15v5m-5 1h10M9 20l3-2 3 2"/></symbol>
+ <symbol id="expand" viewBox="0 0 24 24"><path d="M4 14v6h6m4-16h6v6M4 20l6-6m4-4 6-6" stroke-width="3"/></symbol>
+ <symbol id="axeIcon" viewBox="0 0 40 40"><path d="M5 35 32 5" stroke-width="5"/><path d="M17 6 29 8l3 6-9 13Q13 24 9 14l10 1Z" stroke-width="2.9" fill="white"/><path d="M10 15q7 5 17 7m1-11 8 6-7 6-3-3" stroke-width="2.4"/></symbol>
+ <symbol id="hammerIcon" viewBox="0 0 40 40"><path d="M5 35 24 16" stroke-width="5.5"/><path d="m10 12 7-8h5l15 15v5l-8 8-4-2-15-15Z" stroke-width="2.9" fill="white"/><path d="m15 18 10-10m-2 18 10-10M5 31l4 4" stroke-width="3"/></symbol>
+ <symbol id="starIcon" viewBox="0 0 40 40"><path d="M20 2q2 11 7 11l11 7q-11 2-11 7l-7 11q-2-11-7-11L2 20q11-2 11-7Z" fill="currentColor"/><circle cx="20" cy="20" r="3.5" stroke="white" fill="white"/></symbol>
+ <symbol id="staffIcon" viewBox="0 0 40 40"><path d="m5 35 17-17m-3 3q-8-8 1-14-3 12 13 12-7 10-14 2Z" stroke-width="3.4"/><path d="M27 3 34 2l-1 7-6 4-4-4Z" fill="currentColor"/><path d="m9 27 4 4m0-9 5 5" stroke-width="3"/></symbol>
+ <symbol id="quake" viewBox="0 0 40 40"><path d="M3 33h34M5 25l9 3-5-16 9 10 5-19 2 19 11-8-5 12 5-1" stroke-width="3.2"/></symbol>
+ <symbol id="flame" viewBox="0 0 40 40"><path d="M17 3q5 11-7 15-3 2-2-6-12 20 10 25-7-7 3-16-1 7 5 8l1 7q14-8 7-28-1 8-6 10Q27 8 17 3Z" fill="currentColor"/></symbol>
+ <symbol id="twister" viewBox="0 0 40 40"><path d="M4 16Q9 1 24 6l8 5m0-8v9H21M36 24Q31 39 16 34l-8-5m0 8v-9h11" stroke-width="3.4"/><path d="m11 22 15-7-5 9Z" fill="currentColor"/></symbol>
  <symbol id="closeIcon" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></symbol>
  <symbol id="exitIcon" viewBox="0 0 24 24"><path d="M12 4H4v16h8m-2-8h12m-6-6 6 6-6 6"/></symbol>
  <symbol id="home" viewBox="0 0 24 24"><path d="M2 11 12 3l10 8m-17-2v12h14V9m-9 12v-7h4v7"/></symbol>
@@ -70,9 +79,11 @@
   </main>
 </section>
 <section id="arena" hidden>
-  <canvas id="field" aria-label="戦場の方眼をタップして2×2マスのブロックを設置。ブロックを2回タップして破壊"></canvas>
+  <canvas id="field" aria-label="方眼をタップして2×2マスのブロックを設置。黄色のマイナス印がある自分のブロックは1回、相手のブロックは2回タップで破壊"></canvas>
   <header id="top">
+    <button id="rank" class="square" aria-label="キルランキング"><svg><use href="#cup"/></svg><b id="myKills">0</b></button>
     <div class="stats"><span id="count" aria-label="参加人数"><svg><use href="#people"/></svg><strong id="online">1</strong></span><span class="coords"><i>X</i><b id="x">0</b><i>Y</i><b id="y">0</b></span></div>
+    <button id="mapButton" aria-label="全体マップを開く"><canvas id="mini"></canvas><svg><use href="#expand"/></svg></button>
     <button id="settings" class="square" aria-label="設定"><svg><use href="#cog"/></svg></button>
   </header>
   <div id="message" hidden role="status"></div>
@@ -100,15 +111,25 @@
    <div id="vision" role="group" aria-label="表示範囲"><b>視野</b><button data-zoom="near">近め</button><button data-zoom="wide" aria-pressed="true">広め</button><button data-zoom="far">最広</button></div>
    <div id="guide">
      <p>空中でもう一度押すと二段ジャンプ。左の丸を同じ方向へ素早く2回倒すとダッシュ。</p>
-     <p>方眼をタップすると2×2マスの足場を設置。タップか通常攻撃を2回、技なら1回で壊せます。</p>
+     <p>方眼をタップして2×2マスの足場を設置。黄色い「−」がある自分の足場は1回、相手の足場は2回タップで壊せます。通常攻撃は2発、大槌と技は1発で破壊。</p>
      <p>体力バーの横で武器を変更。技は前方へ飛び、金色の輪が一周したらダブルタップで必殺技が出ます。</p>
-     <small>左右 A・D ／ ← →　ジャンプ Space・↑<br>攻撃 J　技 K　武器 1〜4</small>
+     <small>左右 A・D ／ ← →　ジャンプ Space・↑<br>攻撃 J　技 K　武器 1〜8　地図 M　順位 R</small>
    </div>
    <button id="leave" class="primary"><svg><use href="#home"/></svg>ロビーに戻る</button>
  </div>
  <div id="armory" hidden>
    <div id="loadout" role="group" aria-label="武器を選択"></div>
-   <p class="hint">タップで装備　／　数字キー 1〜4 でも切り替え</p>
+   <p class="hint">タップで装備　／　数字キー 1〜8 でも切り替え</p>
+ </div>
+ <div id="ranking" hidden>
+   <div class="tableHead"><span>順位</span><span>参加中のプレイヤー</span><span>累計キル</span></div>
+   <ol id="rankList" aria-live="polite"></ol>
+   <p class="hint">練習用の的はキル数に含まれません</p>
+ </div>
+ <div id="atlas" hidden>
+   <div class="mapKey"><span>自分</span><span>プレイヤー</span><span>ブロック</span></div>
+   <canvas id="fullMap" aria-label="横はマイナス300から300、高さは0から300"></canvas>
+   <div id="positions"></div>
  </div>
 </dialog>
 <script type="module" src="/game.js"></script>

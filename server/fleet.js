@@ -1,19 +1,17 @@
-import {BLOCK,DURABILITY,openGround,inside,touches,tileKey,firstBlock,closeBlocks} from '../src/terrain.js'
-import {createFighter,pose,steer,dash,equip,begin,strike,launch,contact,impact,validCommand,moveFor,shotX} from '../src/battle.js'
+import {BLOCK,EDGE,DURABILITY,openSpot,inside,touches,tileKey,firstBlock,closeBlocks} from '../src/terrain.js'
+import {RoomStore} from './storage.js'
+import {STRIDE,createFighter,pose,steer,dash,equip,begin,strike,launch,contact,impact,validCommand,moveFor,shotX} from '../src/battle.js'
 
-// Hibernation-safe socket attachments hold player state. Flight timers are
-// active only while a shot is in the air. No KGS identifier goes on the wire.
+// One deadline timer for projectiles and active attack holds, none while idle.
+// Hibernation-safe socket attachments hold player state.
 export class Fleet {
   constructor(ctx){
     this.ctx=ctx;this.recent=new Map()
-    this.flights=new Map();this.next=null;this.timer=null
-    this.tiles=new Map()
-    // Only the shared construction survives an empty room or a fresh isolate.
-    // The DO's output gate commits each change before its broadcast leaves.
-    if(ctx.storage)ctx.blockConcurrencyWhile(async()=>{
-      const stored=await ctx.storage.list({prefix:'block:'})
-      for(const tile of stored.values())this.tiles.set(tileKey(tile.i,tile.j),tile)
-    })
+    this.flights=new Map();this.holds=new Map();this.next=null;this.timer=null
+    this.store=new RoomStore(ctx)
+    this.tiles=this.store.tiles
+    // A sleeping room need not load the world to respond to idle keepalives.
+    ctx.setWebSocketAutoResponse?.(new WebSocketRequestResponsePair('keep','{"op":"alive"}'))
   }
   fetch(req){
     const pair=new WebSocketPair()
@@ -34,10 +32,15 @@ export class Fleet {
     }
     return users
   }
-  edit(p,others,m){
+  edit(p,others,m,tag){
     const {i,j}=m,tile=this.tiles.get(tileKey(i,j))
     if(!p.hp||Math.abs((i+.5)*BLOCK-p.x)>8192||Math.abs((j+.5)*BLOCK-p.y)>8192)return null
-    if(m.a==='chip')return tile?{i,j,hp:tile.hp-1}:null
+    if(m.a==='chip'){
+      if(!tile)return null
+      const owner=this.store.owners.get(tileKey(i,j))
+      // Legacy squares have no recorded author. They can still be cleared.
+      return {i,j,hp:!owner||owner===tag?0:tile.hp-1}
+    }
     if(tile||[p,...others].some(q=>q.hp&&touches(m,q)))return null
     return {i,j,hp:DURABILITY}
   }
@@ -48,16 +51,7 @@ export class Fleet {
     if(geometry)for(const u of users){
       if(u.info.target)u.info.target=pose(u.info.target,t,this.tiles)
     }
-    for(const b of changes){
-      const key=tileKey(b.i,b.j)
-      if(b.hp){
-        this.tiles.set(key,b)
-        this.ctx.storage?.put('block:'+key,b)
-      }else{
-        this.tiles.delete(key)
-        this.ctx.storage?.delete('block:'+key)
-      }
-    }
+    this.store.apply(changes,data.action==='build'?users[0].info.tag:null)
     if(!geometry)return
     // Advance against the old geometry first. Never allow a new wall to
     // retroactively stop an earlier dash or a missing floor to rewind a fall.
@@ -73,8 +67,7 @@ export class Fleet {
   // weapon action, join or departure invalidates the previous prediction.
   plan(t){
     clearTimeout(this.timer);this.timer=null;this.next=null
-    if(!this.flights.size)return
-    const users=this.peers(null,t)
+    const users=this.flights.size?this.peers(null,t):[]
     for(const [id,f] of this.flights){
       const s=f.shot,owner=users.find(u=>u.p.id===s.by)
       if(!owner||s.end<=t){this.flights.delete(id);continue}
@@ -94,6 +87,10 @@ export class Fleet {
       for(const u of users)consider(u.p)
       if(owner.info.target)consider(pose(owner.info.target,t,this.tiles))
     }
+    for(const [id,h] of this.holds){
+      if(h.socket.readyState!==1||h.at>=h.until){this.holds.delete(id);continue}
+      if(!this.next||h.at<this.next.at)this.next={at:h.at,repeat:id}
+    }
     if(!this.next)return
     const wake=()=>{
       const now=Date.now()
@@ -107,9 +104,19 @@ export class Fleet {
     // A delayed timer must settle earlier contacts before a new input can
     // change the trajectories, including simultaneous piercing hits.
     while(this.next&&this.next.at<=t){
-      const {at,id,victim,wall}=this.next
+      const {at,id,victim,wall,repeat}=this.next
       const f=this.flights.get(id)
       if(f)this.resolve(f,victim,at,wall)
+      if(repeat){
+        const hold=this.holds.get(repeat)
+        this.holds.delete(repeat)
+        if(hold&&hold.socket.readyState===1&&at<hold.until){
+          const info=hold.socket.deserializeAttachment()
+          if(info?.p?.hp&&!info.replaced&&info.p.id===repeat&&info.until>at){
+            this.command(hold.socket,info,{a:'attack'},at,hold)
+          }
+        }
+      }
       this.plan(at)
     }
   }
@@ -137,6 +144,7 @@ export class Fleet {
     const data={op:'update',t,players:[p],by:p.id,hits:[hit],action:'impact'}
     if(s.kind==='attack'){this.flights.delete(s.id);data.stop=s.id}
     if(other){
+      if(hit.ko)this.store.score(info.tag,p.score)
       other.info.p=q
       other.socket.serializeAttachment(other.info)
       data.players.push(q)
@@ -165,6 +173,7 @@ export class Fleet {
     for(const u of users){
       if(u.info.tag===who.tag){
         p=u.p
+        this.holds.delete(p.id)
         u.socket.serializeAttachment({...u.info,replaced:true})
         u.socket.close(4002,'Another tab')
       }else others.push(u)
@@ -176,14 +185,16 @@ export class Fleet {
     }
     p=p?pose(p,t,this.tiles):createFighter(crypto.randomUUID(),who.name,fighters,t,this.tiles)
     if(inside(this.tiles,p.x,p.y)){
-      p.x=openGround(this.tiles,p.x);p.y=0;p.vy=0;p.grounded=true;p.jumps=0;p.leap=null;p.force=null
+      Object.assign(p,openSpot(this.tiles,p.x))
+      p.vy=0;p.grounded=true;p.jumps=0;p.leap=null;p.force=null
     }
     p.name=who.name
+    p.score=Math.max(p.score,this.store.scores.get(who.tag)||0)
     steer(p,0,t)
     ws.serializeAttachment({tag:who.tag,until:who.until,p,last:0,period:t,count:0})
     this.plan(t)
     const shots=Array.from(this.flights.values(),f=>f.shot)
-    const tiles=Array.from(this.tiles.values())
+    const tiles=Array.from(this.tiles,([k,b])=>this.store.owners.get(k)===who.tag?{...b,mine:true}:b)
     this.send(ws,{op:'ready',t,id:p.id,players:[p,...fighters],shots,tiles,until:who.until})
     const msg=JSON.stringify({op:'update',t,players:[p]})
     for(const u of others)this.send(u.socket,msg)
@@ -196,48 +207,69 @@ export class Fleet {
     if(typeof raw!=='string'||raw.length>220){ws.close(1008,'Invalid');return}
     if(t-info.period>=1000){info.period=t;info.count=0}
     if(++info.count>42){ws.close(4008,'Too many inputs');return}
-    ws.serializeAttachment(info)
-    if(raw==='ping'){this.send(ws,{op:'pong',t});return}
+    if(raw==='ping'||raw==='keep'){
+      ws.serializeAttachment(info)
+      this.send(ws,raw==='ping'?{op:'pong',t}:{op:'alive'});return
+    }
     let m
-    try{m=JSON.parse(raw)}catch{return}
-    if(!validCommand(m)||m.n<=info.last)return
+    try{m=JSON.parse(raw)}catch{}
+    if(!validCommand(m)||m.n<=info.last){ws.serializeAttachment(info);return}
     info.last=m.n
+    this.command(ws,info,m,t)
+  }
+  command(ws,info,m,t,repeat=null){
     const users=this.peers(ws,t),p=pose(info.p,t,this.tiles),changed=[p],others=users.map(u=>u.p)
     let hits=[],ok=true,shot,changes=[]
+    // Only real input extends the leases. A missing release or lost client
+    // can never keep a fighter running or attacking indefinitely.
+    const held=this.holds.get(p.id)
+    if(!repeat){
+      if(p.mx)p.walkEnd=t+STRIDE
+      if(held)held.until=Math.min(t+STRIDE,info.until)
+    }
     if(users.length)info.target=null
     if(info.target){
       info.target=pose(info.target,t,this.tiles)
       others.push(info.target)
     }
     if(m.a==='build'||m.a==='chip'){
-      const b=this.edit(p,others,m)
+      const b=this.edit(p,others,m,info.tag)
       if(b)changes.push(b)
       else ok=false
-    }else if(m.a==='practice'){
-      info.target=info.target||users.length||!p.hp?null:
-        {...createFighter('dummy','練習用の的',[],t),x:openGround(this.tiles,p.x+p.face*82)}
+    }else if(m.a==='release'||m.a==='practice'){
+      this.holds.delete(p.id)
+      if(m.a==='practice'){
+        const x=Math.abs(p.x+p.face*82)>EDGE?p.x-p.face*82:p.x+p.face*82
+        info.target=info.target||users.length||!p.hp?null:
+          {...createFighter('dummy','練習用の的',[],t),...openSpot(this.tiles,x)}
+      }
     }else if(m.a==='move')steer(p,m.x,t)
     else if(m.a==='dash')ok=dash(p,m.x,t)
     else if(m.a==='equip')ok=equip(p,m.weapon)
     else{
+      if(m.a==='skill'||m.a==='ultimate')this.holds.delete(p.id)
       ok=begin(p,m.a,others,t)
+      if((repeat||(m.a==='attack'&&m.hold===true))&&p.hp&&p.ready>t){
+        this.holds.set(p.id,{socket:ws,at:p.ready,until:repeat?.until??Math.min(t+STRIDE,info.until)})
+      }
       if(ok&&m.a!=='jump'){
-        shot=launch(p,m.n)
+        shot=launch(p,repeat?'auto':m.n)
         if(shot)this.flights.set(shot.id,{shot,hit:new Set()})
         else{
           const score=p.score
           hits=strike(p,others,t,this.tiles)
-          const reach=moveFor(p.swing.weapon,m.a).reach
+          const {reach,breaks}=moveFor(p.swing.weapon,m.a)
           if(m.a==='ultimate'){
             changes=closeBlocks(this.tiles,p,reach).map(b=>({...b,hp:0}))
           }else{
             const wall=firstBlock(this.tiles,p.x,p.y+39,p.swing.face,reach)
-            if(wall)changes.push({...wall.tile,hp:wall.tile.hp-1})
+            if(wall)changes.push({...wall.tile,hp:breaks?0:wall.tile.hp-1})
           }
           if(info.target){
             p.score=score
             this.trainingTarget(info.target)
           }
+          if(p.score>score)this.store.score(info.tag,p.score)
           const ids=new Set(hits.map(h=>h.id))
           for(const u of users)if(ids.has(u.p.id)){
             u.info.p=u.p
@@ -248,18 +280,18 @@ export class Fleet {
       }
     }
     info.p=p
-    ws.serializeAttachment(info)
-    const data={op:'update',t,players:changed,hits,ack:info.last,by:p.id,action:ok?m.a:null}
+    const data={op:'update',t,players:changed,hits,by:p.id,action:ok?m.a:null}
+    if(repeat)data.auto=true
+    else data.ack=info.last
     if(shot)data.shot=shot
     if(!ok&&m.a==='build')data.blocked=true
     if(changes.length)this.updateTiles(changes,[{socket:ws,info,p},...users],data,t)
+    if(data.players===changed)ws.serializeAttachment(info)
     if(!users.length)data.target=info.target||null
     const msg=JSON.stringify(data)
     this.send(ws,msg)
-    if(ok){
-      for(const u of users)this.send(u.socket,msg)
-      if(this.flights.size)this.plan(t)
-    }
+    if(ok)for(const u of users)this.send(u.socket,msg)
+    if(!repeat&&(this.next||this.holds.size||this.flights.size))this.plan(t)
   }
   webSocketClose(ws,code,reason){
     const t=Date.now()
@@ -268,10 +300,13 @@ export class Fleet {
     if(info?.p&&!info.replaced){
       const p=pose(info.p,t,this.tiles)
       steer(p,0,t)
+      this.holds.delete(p.id)
       this.recent.set(info.tag,{p,until:t+45000})
       for(const [id,f] of this.flights)if(f.shot.by===p.id)this.flights.delete(id)
       const msg=JSON.stringify({op:'leave',id:p.id,t})
-      for(const u of this.peers(ws,t))this.send(u.socket,msg)
+      const others=this.peers(ws,t)
+      for(const u of others)this.send(u.socket,msg)
+      if(!others.length)this.store.flush()
       this.plan(t)
     }
     if(ws.readyState===2)try{ws.close(code===1000?1000:1001)}catch{}

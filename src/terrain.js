@@ -1,5 +1,8 @@
 // A block is always two whole cells wide and high, anchored at its lower left.
 export const CELL=32, BLOCK=2*CELL, DURABILITY=2, BODY=74, RADIUS=12
+export const LIMIT=300, EDGE=LIMIT*CELL
+export const onMap=(i,j)=>i>=-LIMIT/2&&i<LIMIT/2&&j>=0&&j<LIMIT/2
+export const boundX=x=>Math.max(-EDGE,Math.min(EDGE,x))
 export const tileKey=(i,j)=>i+','+j
 const col=x=>Math.floor(x/BLOCK)
 const EPS=.000001
@@ -25,28 +28,44 @@ function sideHit(tiles,i,y){
   for(let j=col(y+EPS);j<=top;j++)if(has(tiles,i,j))return true
   return false
 }
-export function openGround(tiles,origin){
-  if(!inside(tiles,origin,0))return origin
-  for(let k=1; ;k++)for(const side of [1,-1]){
+export function openSpot(tiles,origin){
+  origin=boundX(origin)
+  if(!inside(tiles,origin,0))return {x:origin,y:0}
+  for(let k=1;k<=2*LIMIT;k++)for(const side of [1,-1]){
     const x=origin+k*side*CELL
-    if(!inside(tiles,x,0))return x
+    if(Math.abs(x)<=EDGE&&!inside(tiles,x,0))return {x,y:0}
   }
+  // Even a completely built-over ground line has a reachable top surface.
+  for(let y=BLOCK;y<EDGE;y+=BLOCK)
+    if(rowHit(tiles,origin,y/BLOCK-1)&&!inside(tiles,origin,y))return {x:origin,y}
+  return {x:origin,y:EDGE}
 }
 // Resolve horizontal motion first. The fixed upper step bound is smaller
 // than a tile even at maximum dash or knockback speed. Y is positive up.
 const fallLimit=1.64
 export function integrate(p,to,tiles,dx,gravity){
-  let x=p.x,y=Math.max(0,p.y),vy=p.vy||0,jumps=p.jumps||0
+  let x=boundX(p.x),y=Math.min(EDGE,Math.max(0,p.y)),vy=p.vy||0,jumps=p.jumps||0
   let t=p.t,grounded=vy===0&&(y===0||
     (Math.abs(y/BLOCK-Math.round(y/BLOCK))<EPS&&rowHit(tiles,x,Math.round(y/BLOCK)-1)))
   const solid=!!tiles?.size
   const until=Math.max(p.mx?p.walkEnd:0,p.force?p.force.t+p.force.ms:0)
   while(t<to){
     if(grounded&&t>=until)break
-    const end=solid?Math.min(t+8,to):to
+    // A steady run on the floor can sweep whole columns once. Long
+    // uninterrupted inputs don't need hundreds of substeps on every frame.
+    if(grounded&&y===0&&(!p.force||t>=p.force.t+p.force.ms)){
+      const dest=boundX(x+dx(p,t,to)),side=Math.sign(dest-x)
+      if(!solid||!side){x=dest;break}
+      const last=col(dest+side*(RADIUS-EPS))
+      let i=col(x+side*RADIUS)
+      while(side*(last-i)>=0&&!sideHit(tiles,i,0))i+=side
+      x=side*(last-i)<0?dest:side>0?i*BLOCK-RADIUS:(i+1)*BLOCK+RADIUS
+      break
+    }
+    const end=solid||y>EDGE-256?Math.min(t+8,to):to
     const dt=end-t,step=dx(p,t,end)
     if(step){
-      x+=step
+      x=boundX(x+step)
       if(solid){
         const side=step>0?1:-1,i=col(x+side*(RADIUS-EPS))
         if(sideHit(tiles,i,y))x=side>0?i*BLOCK-RADIUS:(i+1)*BLOCK+RADIUS
@@ -62,7 +81,8 @@ export function integrate(p,to,tiles,dx,gravity){
       const j=col(nextY+BODY+EPS)
       if(solid&&j*BLOCK>=y+BODY-EPS&&rowHit(tiles,x,j)){
         y=j*BLOCK-BODY;vy=0
-      }else y=nextY
+      }else if(nextY>=EDGE){y=EDGE;vy=0}
+      else y=nextY
     }else{
       const j=col(nextY-EPS),top=(j+1)*BLOCK
       if(nextY<=EPS){y=0;vy=0;grounded=true}

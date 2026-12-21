@@ -5,7 +5,8 @@ import {
   createFighter,pose,steer,dash,equip,begin,strike,validCommand,distance,launch,contact,impact,shotX
 } from '../src/battle.js'
 import {Fleet} from '../server/fleet.js'
-import {BLOCK,CELL,BODY,RADIUS,inside,tileKey} from '../src/terrain.js'
+import {BLOCK,CELL,BODY,RADIUS,EDGE,inside,tileKey,openSpot} from '../src/terrain.js'
+import {standings,edgeNames} from '../src/overview.js'
 import {movementClock,world} from '../src/world.js'
 import worker,{displayName} from '../server/worker.js'
 import {testEnv} from '../tools/mock.mjs'
@@ -16,16 +17,30 @@ function setup(){
   const p=createFighter('1','先手',[],start),q=createFighter('2','後手',[p],start)
   return {p,q}
 }
-test('X is unbounded in both directions and the floor is Y=0',()=>{
+test('world bounds apply to both directions, dashes, airborne hits and shots',()=>{
+  assert.equal(EDGE,300*CELL)
   for(const dir of [-1,1]){
     const {p}=setup()
-    p.x=dir*543210987;p.y=-988776655
+    p.x=dir*(EDGE-5);p.y=-988776655
     steer(p,dir,start)
+    dash(p,dir,start)
     const after=pose(p,start+1000)
-    assert.equal(after.x,p.x+dir*RUN)
+    assert.equal(after.x,dir*EDGE)
     assert.equal(after.y,0)
-    assert.equal(distance(p,after),RUN)
+    assert.ok(begin(p,'skill',[],start))
+    const s=launch(p,1)
+    assert.equal(shotX(s,s.end),dir*EDGE)
+    after.y=EDGE-5
+    assert.ok(begin(after,'jump',[],after.t))
+    const high=pose(after,after.t+12)
+    assert.ok(high.y<=EDGE)
+    assert.ok(high.vy<=0)
+    assert.equal(pose(high,high.t+30000).y,0)
+    const next=createFighter('other','Z',[after],after.t)
+    assert.ok(Math.abs(next.x)<=EDGE)
   }
+  for(const [i,j,expected] of [[-151,0,false],[-150,0,true],[149,149,true],[150,0,false],[0,150,false]])
+    assert.equal(validCommand({n:1,a:'build',i,j}),expected)
 })
 test('a shared line of spawns stays grounded even when the first player is jumping',()=>{
   const {p}=setup(),line=[p]
@@ -123,7 +138,8 @@ test('double-tap dash is immediate, bounded and independent from the skill coold
   assert.equal(pose(after,start+DASH+BURST).x,0)
 })
 test('each weapon has its own normal attack, with one shared recovery across swaps',()=>{
-  for(const [key,dist,dmg] of [['sword',95,12],['dual',73,8],['spear',141,16],['bow',410,10]]){
+  for(const [key,dist,dmg] of [['sword',95,12],['dual',73,8],['spear',141,16],['bow',410,10],
+      ['axe',109,20],['hammer',94,25],['star',260,7],['staff',354,15]]){
     const {p,q}=setup()
     q.x=dist
     assert.ok(equip(p,key))
@@ -132,11 +148,11 @@ test('each weapon has its own normal attack, with one shared recovery across swa
     assert.ok(equip(p,'dual'))
     assert.equal(begin(p,'attack',[q],start+15),false)
     assert.equal(p.swing.weapon,key)
-    if(key==='bow'){
+    if(weapons[key].attack.speed){
       const s=launch(p,3)
       assert.equal(strike(p,[q],start).length,0)
       const t=contact(s,q,start)
-      assert.ok(t>start+300&&t<s.end)
+      assert.ok(t>start+150&&t<s.end)
       assert.equal(impact(p,q,[q],t,s,true).amount,dmg)
     }else{
       assert.equal(launch(p,3),null)
@@ -479,23 +495,36 @@ test('a new wall intercepts a shot already in flight, with one skill or two arro
     assert.equal(room.flights.size,0)
   }
 })
+function persistence(rows=[]){
+  const store=new Map(rows),writes=[]
+  async function load(){
+    let loaded
+    const sockets=new Set()
+    const ctx={storage:{
+      list:async()=>structuredClone(store),
+      put(obj){for(const [k,v] of Object.entries(obj)){writes.push(k);store.set(k,structuredClone(v))}},
+      delete(keys){for(const k of keys){store.delete(k);writes.push(k)}}},
+      blockConcurrencyWhile:fn=>{loaded=fn()},getWebSockets:()=>sockets,acceptWebSocket:ws=>sockets.add(ws)}
+    const room=new Fleet(ctx)
+    await loaded
+    return room
+  }
+  return {store,writes,load}
+}
 test('room persists tiles across hibernation and restores the damaged state on join',async()=>{
-  const store=new Map()
-  let loaded
-  const ctx={storage:{list:async()=>store,put:(k,v)=>store.set(k,v),delete:k=>store.delete(k)},
-    blockConcurrencyWhile:fn=>{loaded=fn()},getWebSockets:()=>[],acceptWebSocket(){}}
-  const room=new Fleet(ctx)
-  await loaded
+  const {store,load}=persistence()
+  const room=await load()
   const p=createFighter('t','T',[],start)
   const ws={out:[],serializeAttachment(){},send(m){this.out.push(JSON.parse(m))}}
   const b={i:4,j:5,hp:2}
   room.updateTiles([b],[],{},start)
   room.updateTiles([{...b,hp:1}],[],{},start)
-  const restored=new Fleet(ctx)
-  await loaded
+  room.store.flush()
+  const restored=await load()
   restored.join(ws,{tag:'x',name:p.name,until:Date.now()+20000})
   assert.deepEqual(ws.out[0].tiles,[{...b,hp:1}])
   restored.updateTiles([{...b,hp:0}],[],{},start+2)
+  restored.store.flush()
   assert.equal(store.size,0)
 })
 test('movement clock never goes backward or makes a large adjustment in a single frame',()=>{
@@ -545,4 +574,175 @@ test('a delayed acknowledgement does not rewind local jumps, including the secon
   }
   time+=800
   assert.equal(room.frames(room.now())[0].y,0)
+})
+
+test('the builder can remove their own platform immediately, including underfoot',()=>{
+  const {room,clients:[a,b],send}=party(2)
+  const tile={i:-2,j:0}
+  send(a,'build',tile)
+  Object.assign(a.info.p,{x:-96,y:BLOCK,grounded:true})
+  send(a,'chip',tile)
+  assert.equal(room.tiles.size,0)
+  assert.equal(b.out.at(-1).tiles[0].hp,0)
+  assert.ok(!a.info.p.grounded)
+  assert.equal(pose(a.info.p,a.info.p.t+300,room.tiles).y,0)
+  send(b,'build',{i:3,j:0})
+  send(a,'chip',{i:3,j:0,mine:true,tag:b.info.tag})
+  assert.equal(room.tiles.get('3,0').hp,1)
+  assert.ok(!JSON.stringify(a.out).includes(b.info.tag))
+})
+test('the hammer breaks a full-health wall with one normal attack',()=>{
+  const {room,clients:[a],send}=party(1)
+  send(a,'build',{i:1,j:0})
+  send(a,'equip',{weapon:'hammer'})
+  send(a,'attack')
+  assert.equal(room.tiles.size,0)
+})
+test('server-side attack hold follows weapon recovery, stops on release and expires without renewal',()=>{
+  for(const mode of ['release','expire','leave']){
+    const {room,clients:[a],send}=party(1)
+    send(a,'equip',{weapon:'dual'})
+    send(a,'attack',{hold:true})
+    const t=a.info.p.t
+    room.advance(t+540)
+    const chain=a.out.filter(m=>m.action==='attack')
+    assert.equal(chain.length,5)
+    assert.equal(chain[1].t-chain[0].t,weapons.dual.attack.delay)
+    assert.ok(chain.slice(1).every(m=>m.auto&&!m.ack))
+    if(mode==='release')send(a,'release')
+    if(mode==='leave'){a.readyState=3;room.webSocketClose(a,1000)}
+    room.advance(t+STRIDE+1000)
+    assert.equal(room.holds.size,0)
+    assert.equal(room.timer,null)
+    assert.ok(a.out.at(-1).t<t+STRIDE)
+    assert.equal(a.out.filter(m=>m.action==='attack').length>5,mode==='expire')
+  }
+})
+test('a repeated bow shot stays subject to the normal projectile and collision rules',()=>{
+  const {room,clients:[a,b],send}=party(2)
+  send(a,'equip',{weapon:'bow'})
+  send(a,'attack',{hold:true})
+  room.advance(a.info.p.t+330)
+  assert.equal(b.info.p.hp,80)
+  send(a,'release')
+  assert.equal(room.timer,null)
+})
+test('constant floor movement cannot cross walls, even after several seconds with no new inputs',()=>{
+  for(const side of [-1,1]){
+    const {p}=setup()
+    const tiles=board([side===1?14:-15,1])
+    steer(p,side,start)
+    const end=pose(p,start+STRIDE+1000,tiles)
+    assert.equal(end.x,side*(BLOCK*14-RADIUS))
+    assert.equal(end.mx,0)
+  }
+  const floor=board(...Array.from({length:300},(_,i)=>[i-150,0]))
+  assert.deepEqual(openSpot(floor,0),{x:0,y:BLOCK})
+})
+test('storage batches edits in the same region and skips net-zero construction',async()=>{
+  const {store,load,writes}=persistence()
+  const room=await load()
+  for(let i=1;i<=12;i++)room.store.apply([{i,j:1,hp:2}],'builder')
+  assert.equal(room.tiles.size,12)
+  assert.equal(writes.length,0)
+  room.store.flush()
+  assert.equal(writes.length,1)
+  assert.equal(store.size,1)
+  room.store.apply([{i:13,j:0,hp:2}],'builder')
+  room.store.apply([{i:13,j:0,hp:0}])
+  room.store.flush()
+  assert.equal(writes.length,1)
+  const restored=await load()
+  assert.equal(restored.tiles.size,12)
+  assert.equal(restored.store.owners.get('5,1'),'builder')
+  const ws={out:[],readyState:1,serializeAttachment(v){this.info=structuredClone(v)},
+    deserializeAttachment(){return structuredClone(this.info)},send(s){this.out.push(JSON.parse(s))}}
+  restored.join(ws,{name:'大工',tag:'builder',until:Date.now()+30000})
+  assert.ok(ws.out[0].tiles.every(tile=>tile.mine))
+  assert.ok(!JSON.stringify(ws.out[0]).includes('builder'))
+  restored.webSocketMessage(ws,JSON.stringify({n:1,a:'chip',i:5,j:1}))
+  assert.ok(!restored.tiles.has('5,1'))
+  ws.readyState=3
+  restored.webSocketClose(ws,1000)
+  assert.equal(writes.length,2)
+  assert.equal(restored.store.timer,null)
+  assert.equal((await load()).tiles.size,11)
+})
+test('legacy blocks stay intact across packing and out-of-bounds rows are not erased',async()=>{
+  const old=[[2,1],[3,1],[150,0]].map(([i,j])=>['block:'+tileKey(i,j),{i,j,hp:2}])
+  const {load,store}=persistence(old)
+  const room=await load()
+  assert.equal(room.tiles.size,2)
+  const change=room.edit({x:0,y:0,hp:100},[],{a:'chip',i:2,j:1},'builder')
+  assert.equal(change.hp,0)
+  room.store.apply([change]);room.store.flush()
+  assert.ok(store.has('block:150,0'))
+  assert.ok(!store.has('block:3,1'))
+  assert.deepEqual([...(await load()).tiles.values()],[{i:3,j:1,hp:2}])
+})
+test('online ranking sorts by cumulative kills, ties share a rank and practice is excluded',()=>{
+  const {room,clients:[a,b],send}=party(2)
+  b.info.p.hp=1
+  send(a,'attack')
+  assert.equal(room.store.scores.get(a.info.tag),1)
+  const rows=standings([b.info.p,{id:'dummy',score:9},a.info.p,{id:'z',name:'新規',score:0}])
+  assert.equal(rows[0].p.id,a.info.p.id)
+  assert.deepEqual(rows.map(r=>r.rank),[1,2,2])
+  const {room:solo,clients:[p],send:practice}=party(1)
+  practice(p,'practice')
+  p.info.target.hp=1
+  practice(p,'attack')
+  assert.equal(solo.store.scores.size,0)
+})
+test('projectile KOs persist without storing names or adding leaderboard queries',async()=>{
+  const {room,clients:[a,b],send}=party(2)
+  const {load,store,writes}=persistence()
+  room.store=(await load()).store
+  b.info.p.hp=1
+  send(a,'skill')
+  room.advance(a.info.p.t+800)
+  assert.equal(room.store.scores.get(a.info.tag),1)
+  room.store.flush()
+  assert.equal(writes.length,1)
+  assert.ok(!JSON.stringify([...store]).includes(a.info.p.name))
+  const restored=await load()
+  const socket={serializeAttachment(){},send(s){this.message=JSON.parse(s)}}
+  restored.join(socket,{tag:a.info.tag,name:'新しい表示名',until:Date.now()+20000})
+  assert.equal(socket.message.players[0].score,1)
+  assert.ok(!JSON.stringify(socket.message).includes(a.info.tag))
+})
+test('offscreen labels point along all four edges and remain separate on the same side',()=>{
+  const make=(id,x,y)=>({id,x,y,name:'プレイヤー'+id,hp:100})
+  const list=[make('1',0,500),make('2',0,1000),make('3',0,0),make('4',-700,500),
+    make('5',650,500),make('6',720,500),make('7',0,520),make('dummy',-1000,500)]
+  const tags=edgeNames(list,200,855,1,400,700,67)
+  assert.equal(tags.length,5)
+  assert.deepEqual(new Set(tags.map(t=>t.edge)),new Set(['top','bottom','left','right']))
+  const right=tags.filter(t=>t.edge==='right')
+  assert.ok(Math.abs(right[1].y-right[0].y)>=26)
+  assert.ok(tags.every(t=>t.x>0&&t.x<400&&t.y>67&&t.y<700))
+})
+
+test('two fast taps before a network reply send build then remove, never two builds',t=>{
+  const original=globalThis.WebSocket,frames=[]
+  let socket
+  globalThis.location={href:'https://example.test/'}
+  globalThis.WebSocket=class{
+    constructor(){socket=this;this.readyState=1}
+    send(s){if(s.startsWith('{'))frames.push(JSON.parse(s))}
+    close(){}
+  }
+  const room=world({ready(){},count(){},terrain(){}})
+  t.after(()=>{room.close();globalThis.WebSocket=original;delete globalThis.location})
+  room.open()
+  const {p}=setup(),b={i:4,j:1}
+  const emit=m=>socket.onmessage({data:JSON.stringify({t:start,players:[p],...m})})
+  emit({op:'ready',id:p.id,until:start+60000})
+  room.tapTile(b)
+  room.tapTile(b)
+  assert.deepEqual(frames.map(m=>m.a),['build','chip'])
+  emit({op:'update',by:p.id,ack:1,action:'build',tiles:[{...b,hp:2}]})
+  assert.ok(room.tiles.get('4,1').mine)
+  emit({op:'update',by:p.id,ack:2,action:'chip',tiles:[{...b,hp:0}]})
+  assert.equal(room.tiles.size,0)
 })

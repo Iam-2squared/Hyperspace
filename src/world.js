@@ -1,5 +1,5 @@
-import {inside,tileKey} from './terrain.js'
-import {clamp,pose,steer,begin,launch,dash,equip,shotX} from './battle.js'
+import {EDGE,boundX,inside,tileKey} from './terrain.js'
+import {STRIDE,clamp,pose,steer,begin,launch,dash,equip,shotX} from './battle.js'
 
 // Predict the server time at which an input arrives. Wall-clock adjustments
 // and periodic ping corrections must never restart an in-progress jump.
@@ -32,7 +32,7 @@ export function movementClock(read=()=>performance.now()){
 export function world(events){
   const players=new Map(),shots=new Map(),tiles=new Map(),clock=movementClock()
   let ws,alive=false,me='',sequence=0,pending=[],ahead=null,blend=null,lastPing=0
-  let renew,watchdog,heartbeat,retry,attempt=0
+  let renew,watchdog,heartbeat,retry,attempt=0,lastInput=0,lastReply=0
   const now=clock.now
   const others=t=>Array.from(players.values()).filter(p=>p.id!==me).map(p=>pose(p,t,tiles))
   function displayed(t){
@@ -41,7 +41,7 @@ export function world(events){
     const u=clamp((t-blend.t)/blend.ms)
     if(u>=1){blend=null;return p}
     const left=1-u*u*(3-2*u)
-    const x=p.x+blend.dx*left,y=Math.max(p.grounded?p.y:0,p.y+blend.dy*left)
+    const x=boundX(p.x+blend.dx*left),y=clamp(p.y+blend.dy*left,p.grounded?p.y:0,EDGE)
     if(!inside(tiles,x,y)){p.x=x;p.y=y}
     return p
   }
@@ -55,10 +55,11 @@ export function world(events){
   }
   function predict(p,m,t,initial=false){
     const next=pose(p,t,tiles)
+    if(next.mx)next.walkEnd=t+STRIDE
     if(m.a==='move')steer(next,m.x,t)
     else if(m.a==='equip')equip(next,m.weapon)
     else if(m.a==='dash')dash(next,m.x,t)
-    else if(m.a!=='practice'&&m.a!=='build'&&m.a!=='chip'){
+    else if(m.a!=='release'&&m.a!=='practice'&&m.a!=='build'&&m.a!=='chip'){
       const accepted=begin(next,m.a,others(t),t)
       if(initial&&accepted&&m.a!=='jump'){
         const shot=launch(next,m.n)
@@ -72,8 +73,10 @@ export function world(events){
     const m={a,n:++sequence},t=now()
     if(a==='build'||a==='chip'){m.i=x.i;m.j=x.j}
     if(a==='equip')m.weapon=x
+    if(a==='attack'&&x===true)m.hold=true
     if(a==='move'||a==='dash')m.x=x
-    pending.push({m,t})
+    lastInput=performance.now()
+    pending.push({m,t,sent:lastInput})
     ahead=predict(ahead,m,t,true)
     ws.send(JSON.stringify(m))
   }
@@ -94,9 +97,11 @@ export function world(events){
     socket.onmessage=({data})=>{
       if(ws!==socket)return
       const msg=JSON.parse(data)
+      lastReply=performance.now()
+      clearTimeout(watchdog)
+      if(msg.op==='alive')return
       if(msg.op==='pong'){
-        clearTimeout(watchdog)
-        clock.pong(msg.t,performance.now()-lastPing,sequence===0)
+        clock.pong(msg.t,lastReply-lastPing,sequence===0)
         return
       }
       if(msg.op==='leave'){
@@ -106,16 +111,19 @@ export function world(events){
         return
       }
       if(msg.op==='ready'){
-        clearTimeout(watchdog)
         me=msg.id;clock.reset(msg.t);attempt=0
         for(const s of msg.shots||[])shots.set(s.id,s)
-        function ping(){
+        function ping(frame){
           if(socket.readyState!==1)return
-          lastPing=performance.now();socket.send('ping')
-          clearTimeout(watchdog);watchdog=setTimeout(()=>socket.close(),8500)
+          lastPing=performance.now();socket.send(frame)
+          clearTimeout(watchdog);watchdog=setTimeout(()=>socket.close(4000),8500)
         }
-        ping()
-        heartbeat=setInterval(ping,22500)
+        // One timed echo at join. Normal action replies keep the clock in
+        // sync, and idle probes are answered by Cloudflare without waking JS.
+        ping('ping')
+        heartbeat=setInterval(()=>{
+          if(!document.hidden&&performance.now()-lastReply>=55000)ping('keep')
+        },15000)
         renew=setTimeout(()=>socket.close(4001),Math.max(1500,msg.until-msg.t-3000))
       }
       if(!me)return
@@ -124,13 +132,21 @@ export function world(events){
       if(msg.tiles){
         for(const b of msg.tiles){
           const key=tileKey(b.i,b.j)
-          if(b.hp)tiles.set(key,b)
-          else tiles.delete(key)
+          if(b.hp){
+            if((msg.action==='build'&&msg.by===me)||tiles.get(key)?.mine)b.mine=true
+            tiles.set(key,b)
+          }else tiles.delete(key)
         }
         if(msg.op!=='ready')events.terrain(msg.tiles,t)
       }
       if(msg.blocked)events.blocked()
+      if(msg.by===me&&msg.auto&&msg.action==='attack')events.swing(msg.players[0].weapon)
       if(msg.by===me&&msg.ack!=null){
+        const item=pending.find(item=>item.m.n===msg.ack)
+        if(item&&lastReply-lastPing>5000&&lastReply-item.sent<300){
+          clock.pong(msg.t,lastReply-item.sent,false)
+          lastPing=lastReply
+        }
         pending=pending.filter(item=>item.m.n>msg.ack)
         const key='local/'+msg.ack,preview=shots.get(key)
         if(preview&&msg.shot&&preview.face===msg.shot.face){
@@ -158,14 +174,17 @@ export function world(events){
     }
     socket.onclose=async e=>{
       if(ws!==socket)return
+      const joined=!!me
       disconnect()
       if(!alive)return
       if(e.code===4002){
         alive=false;events.replaced();return
       }
       events.wait()
-      try{await events.check()}catch(error){
-        if(error.status===401&&alive&&!ws){alive=false;events.expired();return}
+      if(!joined&&attempt<=1){
+        try{await events.check()}catch(error){
+          if(error.status===401&&alive&&!ws){alive=false;events.expired();return}
+        }
       }
       if(!alive||ws)return
       if(++attempt>5){alive=false;events.offline();return}
@@ -173,7 +192,15 @@ export function world(events){
     }
   }
   return {
-    get me(){return me},now,players,tiles,input,
+    get me(){return me},get lastInput(){return lastInput},now,players,tiles,input,
+    tapTile(tile){
+      // A second tap may arrive while the first placement is still in flight.
+      // Keep the two intents in wire order, without falling through to rebuild.
+      const {i,j}=tile
+      const cmd=pending.findLast(({m})=>m.i===i&&m.j===j)?.m
+      if(cmd?.a==='chip'&&tiles.get(tileKey(i,j))?.mine)return
+      input(cmd?.a==='build'||tiles.has(tileKey(i,j))?'chip':'build',tile)
+    },
     self(t){return ahead?pose(ahead,t,tiles):null},
     get count(){return players.size-Number(players.has('dummy'))},
     open(){alive=true;attempt=0;connect()},

@@ -25,7 +25,9 @@ export function sfx(){
     if(!on)return
     if(a==='attack'){
       if(weapon==='bow'){tone(720,135,.125,.115,'triangle');tone(5700,1400,.21,.2,'wind')}
-      else if(weapon==='dual')tone(4800,590,.115,.23,'wind')
+      else if(weapon==='dual'||weapon==='star')tone(4800,590,.115,.23,'wind')
+      else if(weapon==='staff'){tone(550,165,.22,.09,'triangle');tone(1900,250,.25,.25,'wind')}
+      else if(weapon==='hammer'||weapon==='axe'){tone(1350,75,.24,.5,'wind');tone(141,41,.28,.23)}
       else if(weapon==='spear')tone(520,3400,.18,.33,'wind')
       else tone(2900,330,.165,.29,'wind')
     }

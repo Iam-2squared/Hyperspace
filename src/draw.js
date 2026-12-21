@@ -1,5 +1,6 @@
-import {BLOCK,tileKey,touches} from './terrain.js'
-import {clamp,CELL,moveFor,ultimate,distance,shotX} from './battle.js'
+import {BLOCK,EDGE,LIMIT,onMap,tileKey,touches} from './terrain.js'
+import {clamp,CELL,moveFor,ultimate,shotX} from './battle.js'
+import {edgeNames} from './overview.js'
 const INK='#0c0d0f',GOLD='#ffcd11',TAU=Math.PI*2
 const sin=Math.sin,cos=Math.cos
 const labelFont='system-ui,"Hiragino Kaku Gothic ProN",Meiryo,sans-serif'
@@ -7,7 +8,7 @@ export function renderer(canvas){
   const c=canvas.getContext('2d',{alpha:false})
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
   let w=0,h=0,zoom=1,dpr,centerX=0,centerY=0,targets=[],shake=0,shakeAt=0
-  let last=0,camera=null,lead=0,scale=1,rise=0,preview=null,fragments=[]
+  let last=0,camera=null,lead=0,scale=1,rise=0,preview=null,fragments=[],header=84
   function disk(x,y,r,color){
     c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,TAU);c.fill()
   }
@@ -38,7 +39,7 @@ export function renderer(canvas){
       const width=i===0?1.65:i%5===0?1.15:.85
       c.fillStyle=i===0?'#939aa3':i%5===0?'#cdd3d8':'#e5e9ed'
       c.fillRect(x-width/2,0,width,centerY)
-      if(i%5===0){
+      if(i%5===0&&Math.abs(i)<LIMIT){
         stroke(INK,1.5,x,centerY-5,x,centerY)
         if(x>9&&x<w-28)text(String(i),x,centerY+23,11,axis,2)
       }
@@ -61,10 +62,27 @@ export function renderer(canvas){
     c.fillStyle=INK;c.fillRect(0,centerY,w,3)
     poly(INK,w-2,centerY+1,w-14,centerY-4,w-14,centerY+6)
     text('X',w-16,centerY+22,12,INK,2)
+    const left=centerX-EDGE*zoom,right=centerX+EDGE*zoom,top=centerY-EDGE*zoom
+    for(const side of [-1,1]){
+      const x=side<0?left:right
+      if(x<0||x>w)continue
+      c.fillStyle='#f3f4f5';c.fillRect(x,0,side<0?-x:w-x,h)
+      stroke(INK,3,x,0,x,centerY+2)
+      for(let y=centerY%22-22;y<Math.min(h,centerY)-9;y+=22)
+        stroke(GOLD,5,x+side*5,y+9,x+side*10,y)
+      text(side<0?'−300':'+300',x+side*35,Math.min(h*.38,centerY-45),13)
+      text(String(side*LIMIT),x,centerY+23,11,axis,2)
+    }
+    if(top>0){
+      c.fillStyle='#f3f4f5';c.fillRect(0,0,w,top)
+      stroke(INK,2,Math.max(left,0),top,Math.min(right,w),top)
+      text('Y 300',w*.75,top-13,11)
+    }
   }
   function point(x,y){
     if(!w||x<0||x>=w||y<0||y>=Math.min(centerY,h))return null
-    return {i:Math.floor((x-centerX)/(zoom*BLOCK)),j:Math.floor((centerY-y)/(zoom*BLOCK))}
+    const i=Math.floor((x-centerX)/(zoom*BLOCK)),j=Math.floor((centerY-y)/(zoom*BLOCK))
+    return onMap(i,j)?{i,j}:null
   }
   function paintBlock(b){
     const x=b.i*BLOCK,y=-(b.j+1)*BLOCK
@@ -80,6 +98,10 @@ export function renderer(canvas){
     if(b.hp===1){
       stroke(INK,3.2,x+38,y,x+24,y+24,x+39,y+30,x+21,y+53,x+25,y+64)
       stroke(INK,2.4,x+31,y+39,x+47,y+44,x+53,y+38,x+64,y+51)
+    }
+    if(b.mine){
+      disk(x+32,y+32,10,INK);disk(x+32,y+32,8,GOLD)
+      stroke(INK,2.8,x+28,y+32,x+36,y+32)
     }
   }
   function structures(tiles,list,t){
@@ -163,6 +185,46 @@ export function renderer(canvas){
     stroke(INK,7,58,0,63,0);stroke(GOLD,3,60,0,61,0)
     c.restore()
   }
+  function heavy(x,y,a,hammer,power){
+    c.save();c.translate(x,y);c.rotate(a)
+    stroke(INK,6,-15,0,52,0);stroke(GOLD,2,3,0,43,0)
+    stroke(INK,8,-14,0,-12,0)
+    if(hammer){
+      poly(INK,35,-17,41,-23,57,-23,63,-17,63,17,57,23,41,23,35,17)
+      poly(power?GOLD:'#fff',39,-16,43,-19,55,-19,59,-16,59,16,55,19,43,19,39,16)
+      stroke(INK,4,38,-11,60,-11);stroke(INK,4,38,11,60,11)
+      poly(INK,49,-7,55,0,49,7,43,0);disk(49,0,2,GOLD)
+    }else{
+      for(const side of [-1,1]){
+        c.save();c.scale(1,side)
+        poly(INK,42,-2,37,-13,29,-22,48,-28,70,-24,59,-14,55,-2)
+        poly(power?GOLD:'#fff',46,-4,42,-15,37,-21,48,-24,62,-22,55,-15,52,-4)
+        stroke(INK,2,40,-18,49,-20,59,-19);c.restore()
+      }
+      disk(49,0,8,INK);disk(49,0,4,GOLD)
+    }
+    c.restore()
+  }
+  function star(x,y,angle,r,power){
+    c.save();c.translate(x,y);c.rotate(angle);c.scale(r/20,r/20)
+    for(let i=0;i<4;i++){
+      c.rotate(TAU/4)
+      poly(INK,-7,1,-6,-8,3,-21,4,-10,10,-3,3,4)
+      poly(power?GOLD:'#fff',-4,-6,-3,-8,1,-15,0,-9,3,-7)
+    }
+    disk(0,0,5,power?GOLD:'#fff');disk(0,0,2.5,INK)
+    c.restore()
+  }
+  function staff(x,y,a,power,t){
+    c.save();c.translate(x,y);c.rotate(a)
+    stroke(INK,6,-46,0,34,0);stroke(GOLD,2,-40,0,27,0);disk(-46,0,4,INK)
+    for(const s of [-1,1]){
+      poly(INK,25,0,36,13*s,54,15*s,42,8*s,37,0)
+      stroke(GOLD,2,31,0,38,9*s,45,11*s)
+    }
+    disk(46,0,10,INK);disk(46,0,7,power?'#ff7623':GOLD)
+    disk(46,0,3+sin(t*.012),'#fff');c.restore()
+  }
   function arrow(x,y,power){
     stroke(INK,power?5:3,x-55,y,x+3,y)
     poly(INK,x-9,y-7,x+13,y,x-9,y+7,x-5,y)
@@ -222,6 +284,28 @@ export function renderer(canvas){
       stroke(INK,5,13,0,-26,-14,-47,dy,-60,-6,-109,dy*1.4)
       stroke(GOLD,2,13,0,-26,-14,-47,dy,-60,-6,-109,dy*1.4)
       spear(-85,0,0,true)
+    }else if(s.weapon==='axe'){
+      const spin=(t-s.t)*.026
+      arc(0,0,37,spin,spin+4,7,INK);arc(0,0,34,spin,spin+4,4,GOLD)
+      c.rotate(spin);heavy(-25,0,0,false,true)
+    }else if(s.weapon==='hammer'){
+      for(let i=0;i<3;i++){
+        const r=1-i*.22
+        c.save();c.translate(-i*35,34);c.scale(r,r)
+        const tip=55+sin(t*.03+i)*11
+        poly(INK,-23,0,-35,-32,-15,-24,7,-tip,13,-30,30,-41,16,0)
+        poly(GOLD,-15,-4,-27,-24,-12,-17,5,-tip+12,10,-22,22,-30,12,-4)
+        stroke(INK,4,-39,1,29,1);c.restore()
+      }
+    }else if(s.weapon==='star'){
+      star(0,0,(t-s.t)*.031,power?30:14,power)
+    }else if(s.weapon==='staff'){
+      const r=power?31:15
+      c.save();c.scale(r/20,r/20)
+      poly(INK,5,-18,-52,-23,-37,-7,-76,1,-51,8,-59,17,4,17)
+      poly('#ff7131',0,-14,-43,-18,-27,-4,-56,2,-40,7,-47,13,3,13)
+      disk(0,0,20,INK);disk(0,0,17,'#ff7131');disk(2,0,13,GOLD)
+      disk(4,0,7+sin(t*.03)*2,'#fff');c.restore()
     }else{
       if(power){
         poly(INK,19,0,-29,-14,-17,0,-29,14)
@@ -337,7 +421,7 @@ export function renderer(canvas){
       const bx=nx-23+back*27,by=neck+17-back*10
       stroke(color,5.8,nx,neck+3,nx-17,neck+6,bx,by)
       dagger(bx,by,2.83+back*2.5,skill||finisher)
-    }else if(weapon!=='bow'&&weapon!=='spear'){
+    }else if(weapon!=='bow'&&weapon!=='spear'&&weapon!=='hammer'&&weapon!=='axe'){
       stroke(color,5.8,nx,neck+3,nx-16,neck+(running?7:6),nx-22,neck+(striking?6:17))
     }
     if(self){
@@ -359,6 +443,13 @@ export function renderer(canvas){
       stroke(color,6,nx,neck+4,nx-14,y-6,x-7-20*draw,y)
       stroke(color,6.2,nx,neck+4,nx+12,y+3,x+8,y)
       bow(x,y,draw,power)
+    }else if(weapon==='staff'||weapon==='star'){
+      const push=striking?Math.sin(Math.PI*Math.sqrt(part)):0
+      const hx=nx+18+push*15,hy=neck+16-push*8
+      stroke(color,6.3,nx,neck+4,nx+6+push*11,hy+7,hx,hy)
+      if(weapon==='staff')staff(hx,hy,-1.34+push*1.27,power,t)
+      else if(!striking||part>.58)star(hx+5,hy-2,t*.004,14,power)
+      else stroke(INK,3,hx+6,hy-3,hx+28-18*part,hy-7)
     }else if(weapon==='spear'){
       const thrust=striking?sin(Math.PI*Math.sqrt(part)):0
       const angle=finisher?TAU*part:striking?-.37*(1-thrust)**3:running?-.13:-.38
@@ -381,7 +472,7 @@ export function renderer(canvas){
         hx=nx+9+14*cos(a);hy=neck+9+14*sin(a)
         if(part<.85){
           c.save();c.globalAlpha=clamp(1-part*1.16)
-          const r=weapon==='dual'?56:finisher?93:73
+          const r=weapon==='dual'?56:finisher?93:weapon==='axe'?94:weapon==='hammer'?86:73
           const from=a-direction*(skill?1.7:2.25)
           arc(nx+7,neck+9,r,from,a,skill?17:12,INK)
           arc(nx+7,neck+9,r-2,from+.1*direction,a,skill?11:7,power?GOLD:'white')
@@ -391,7 +482,10 @@ export function renderer(canvas){
       }
       stroke(color,6.3,nx,neck+4,(nx+hx)*.5-1,hy+5,hx,hy)
       if(weapon==='dual')dagger(hx,hy,a,power)
-      else sword(hx,hy,a,power)
+      else if(weapon==='axe'||weapon==='hammer'){
+        stroke(color,6,nx,neck+5,nx-6,neck+23,hx-9*cos(a),hy-9*sin(a))
+        heavy(hx,hy,a,weapon==='hammer',power)
+      }else sword(hx,hy,a,power)
     }
     c.restore()
   }
@@ -438,17 +532,19 @@ export function renderer(canvas){
       c.restore()
     }
   }
-  function direction(me,p){
-    const x=centerX+p.x*zoom
-    if(x>12&&x<w-12)return
-    const side=Math.sign(p.x-me.x),px=side<0?34:w-34
-    const py=clamp(centerY-(me.y+85)*zoom,56,h-50)
-    c.save();c.translate(px,py);c.scale(side,1)
-    poly(INK,12,0,-7,8,-2,0,-7,-8)
-    c.restore();text(String(Math.ceil(distance(p,me)/CELL)),px,py+16,11)
+  function direction({p,x,y,width,angle,edge}){
+    const side=edge==='left'?-1:1
+    c.save();c.translate(x,y)
+    c.fillStyle=p.hp?INK:'#717780'
+    c.strokeStyle='white';c.lineWidth=1.8;c.beginPath()
+    c.roundRect(-width/2,-11,width,22,11);c.fill();c.stroke()
+    text(p.name,-side*8,.5,11,'#fff',0,width-31)
+    c.translate(side*(width/2-13),0);c.rotate(angle)
+    poly(GOLD,6,0,-5,-5,-3,0,-5,5)
+    c.restore()
   }
   return {
-    reset(){camera=preview=null;targets=[];fragments=[];last=lead=rise=0},
+    reset(){camera=preview=null;targets=[];fragments=[];last=lead=rise=w=0},
     point,
     hover(x,y){preview=x==null?null:{x,y}},
     terrain(tiles,time){
@@ -476,6 +572,7 @@ export function renderer(canvas){
         w=innerWidth;h=innerHeight;dpr=Math.min(devicePixelRatio,2,Math.max(1,Math.sqrt(2500000/(w*h))))
         canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr)
         zoom=clamp(Math.min(w/548,h/620),.54,1.04)*scale
+        header=document.getElementById('top').getBoundingClientRect().bottom
         c.setTransform(dpr,0,0,dpr,0,0)
         c.lineJoin='round';c.lineCap='round'
       }
@@ -487,13 +584,16 @@ export function renderer(canvas){
       const ahead=reduced?0:me.mx*Math.min(w*.09,68*zoom)
       lead+=(ahead-lead)*(1-Math.exp(-dt*.009))
       centerX=w*.5-camera*zoom-lead+bounce*sin(t*.1)
+      const inset=w>=h&&h<=510?Math.min(w*.35,204):Math.min(w*.25,112)
+      const extent=Math.max(0,EDGE*zoom-w*.5+inset)
+      centerX=clamp(centerX,w*.5-extent,w*.5+extent)
       const floor=Math.round(h*(w<h?.55:.605))
-      const follow=Math.max(0,(me.y+105)*zoom+58-floor)
+      const follow=Math.max(0,(me.y+105)*zoom+Math.max(58,header-8)-floor)
       if(Math.abs(rise-follow)>h*.65)rise=follow
       else rise+=(follow-rise)*(1-Math.exp(-dt*.029))
       centerY=floor+(rise<.2?0:rise)
       grid()
-      const visible=list.filter(p=>Math.abs(centerX+p.x*zoom-w*.5)<w*.5+240*zoom)
+      const visible=list.filter(p=>Math.abs(centerX+p.x*zoom-w*.5)<w*.5+240*zoom&&Math.abs(centerY-p.y*zoom-h*.5)<h*.5+300*zoom)
       c.save();c.beginPath();c.rect(0,0,w,centerY+1);c.clip()
       c.translate(centerX,centerY);c.scale(zoom,zoom)
       structures(tiles,visible,t)
@@ -505,12 +605,10 @@ export function renderer(canvas){
       const stack=[]
       for(const p of visible){
         if(centerX+p.x*zoom<0||centerX+p.x*zoom>w)continue
-        if(centerY-(p.y+65)*zoom<h+22)label(p,t,p===me,stack)
+        if(centerY-(p.y+36)*zoom<h)label(p,t,p===me,stack)
       }
-      if(list.length>1){
-        const nearest=list.slice(1).filter(p=>p.hp).sort((a,b)=>distance(me,a)-distance(me,b))[0]
-        if(nearest)direction(me,nearest)
-      }
+      if(list.length>1)for(const tag of edgeNames(list,centerX,centerY,zoom,w,h,header))direction(tag)
+      return {left:-centerX/zoom,right:(w-centerX)/zoom,top:centerY/zoom,bottom:Math.max(0,(centerY-h)/zoom)}
     }
   }
 }
