@@ -68,7 +68,13 @@ const CLOCK_SCRIPT=`(function clock(){
 
 export async function playGate(request,env,next){
   // A paused program must leave the game's original authentication intact.
-  if(env?.KGS_GAME_PASS_ENABLED!=='1')return next();
+  if(env?.KGS_GAME_PASS_ENABLED!=='1'){
+    const p=new URL(request.url).pathname;
+    // Workers may still route these document paths through the old pay gate.
+    // Restore the original static login/game shell, not the API-only handler.
+    if(env?.ASSETS&&['/','/index','/index.html'].includes(p))return env.ASSETS.fetch(request);
+    return next();
+  }
   const url=new URL(request.url),p=url.pathname;
   if(p==='/api/kgs-play/clock.js')return new Response(CLOCK_SCRIPT,{
     headers:{...noStore,'Content-Type':'text/javascript; charset=utf-8','X-Content-Type-Options':'nosniff'}});
